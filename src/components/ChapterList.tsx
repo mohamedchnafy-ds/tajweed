@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { CHAPTER_INDEX } from '../data/chaptersIndex';
 import { UserStats } from '../types/tajweed';
-import { AudioLines, Check, ChevronRight, Download, NotebookPen, Play } from 'lucide-react';
+import { AudioLines, Check, ChevronRight, Download, Mic, NotebookPen, Play } from 'lucide-react';
 import { StarMark } from './ui';
 
 interface ChapterListProps {
   onSelectChapter: (chapterNumber: number) => void;
   userStats: UserStats;
   onOpenMistakes: () => void;
+  onOpenCoach: () => void;
   onOpenMakharij?: () => void;
   onOpenDataBackup: () => void;
 }
@@ -53,6 +54,7 @@ export const ChapterList: React.FC<ChapterListProps> = ({
   onSelectChapter,
   userStats,
   onOpenMistakes,
+  onOpenCoach,
   onOpenMakharij,
   onOpenDataBackup,
 }) => {
@@ -107,7 +109,13 @@ export const ChapterList: React.FC<ChapterListProps> = ({
       )}
 
       {/* Outils */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <ToolLink
+          icon={<Mic className="w-5 h-5" />}
+          title="Coach vocal"
+          subtitle="Réciter, mesurer et embellir sa voix"
+          onClick={onOpenCoach}
+        />
         {onOpenMakharij && (
           <ToolLink
             icon={<AudioLines className="w-5 h-5" />}

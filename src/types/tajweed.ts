@@ -116,7 +116,19 @@ export interface MistakeRecord {
   retriedSuccessfully: boolean;
 }
 
+/** Une prise du coach vocal : seulement des chiffres, jamais le son. */
+export interface CoachTake {
+  t: number;                              // date (ms)
+  kind: string;                           // 'passage' ou identifiant d'exercice
+  passage?: string;                       // ex. "1:1-7"
+  value?: number;                         // mesure de l'exercice
+  breath?: number;                        // souffle le plus long (s)
+  range?: number;                         // étendue (demi-tons)
+  self?: Record<string, boolean>;         // règle -> réussie, notée à l'oreille
+}
+
 export interface UserStats {
+  coachTakes?: CoachTake[];
   completedChapters: string[];
   chapterScores: Record<string, number>; // chapterId -> percentage (0-100)
   mistakeHistory: MistakeRecord[];

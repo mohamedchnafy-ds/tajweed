@@ -1,4 +1,4 @@
-import { MistakeRecord, UserStats } from '../types/tajweed';
+import { CoachTake, MistakeRecord, UserStats } from '../types/tajweed';
 
 const STORAGE_KEY = 'tajweed_user_stats_v1';
 
@@ -81,6 +81,16 @@ export const recordChapterScore = (chapterId: string, scorePercent: number): voi
     stats.completedChapters.push(chapterId);
   }
   saveUserStats(stats);
+};
+
+const MAX_COACH_TAKES = 400;
+
+/** Ajoute la prise, ou la remplace si elle existe déjà (même date). */
+export const saveCoachTake = (take: CoachTake): CoachTake[] => {
+  const stats = loadUserStats();
+  const takes = [...(stats.coachTakes ?? []).filter(x => x.t !== take.t), take].slice(-MAX_COACH_TAKES);
+  saveUserStats({ ...stats, coachTakes: takes });
+  return takes;
 };
 
 export const exportUserDataJSON = (): string => {

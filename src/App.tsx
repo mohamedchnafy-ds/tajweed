@@ -16,6 +16,7 @@ const QuranExplorer = lazy(() => import('./components/QuranExplorer').then(m => 
 const QuizEngine = lazy(() => import('./components/QuizEngine').then(m => ({ default: m.QuizEngine })));
 const ChapterPoster = lazy(() => import('./components/ChapterPoster').then(m => ({ default: m.ChapterPoster })));
 const MakharijSifatLab = lazy(() => import('./components/MakharijSifatLab').then(m => ({ default: m.MakharijSifatLab })));
+const VocalCoach = lazy(() => import('./components/VocalCoach').then(m => ({ default: m.VocalCoach })));
 
 export const App: React.FC = () => {
   // Theme state
@@ -29,7 +30,7 @@ export const App: React.FC = () => {
   const [userStats, setUserStats] = useState<UserStats>(loadUserStats);
 
   // Active view states
-  const [currentTab, setCurrentTab] = useState<'chapters' | 'lesson' | 'makharij'>('chapters');
+  const [currentTab, setCurrentTab] = useState<'chapters' | 'lesson' | 'makharij' | 'coach'>('chapters');
   const [selectedChapter, setSelectedChapter] = useState<Chapter | null>(null);
   const [currentStep, setCurrentStep] = useState<LessonStep>('map');
 
@@ -137,12 +138,18 @@ export const App: React.FC = () => {
         <Suspense fallback={<div className="py-24 text-center text-sm text-muted animate-fade">Chargement…</div>}>
         {currentTab === 'makharij' ? (
           <MakharijSifatLab />
+        ) : currentTab === 'coach' ? (
+          <VocalCoach onOpenChapter={handleSelectChapter} />
         ) : currentTab === 'chapters' || !selectedChapter ? (
           <ChapterList
             onSelectChapter={handleSelectChapter}
             userStats={userStats}
             onOpenMistakes={() => setIsMistakesModalOpen(true)}
             onOpenDataBackup={() => setIsDataBackupModalOpen(true)}
+            onOpenCoach={() => {
+              setCurrentTab('coach');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenMakharij={() => {
               setCurrentTab('makharij');
               window.scrollTo({ top: 0, behavior: 'smooth' });

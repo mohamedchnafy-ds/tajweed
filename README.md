@@ -18,6 +18,12 @@ Chaque chapitre s'explore à travers 6 modules immersifs :
 - **5. Exercices & Quiz Multi-Formats** : QCM, repérage au clic sur les mots du verset, détection d'erreurs de récitation (*Lahn*) et célébration à 100%.
 - **6. Fiche Synthèse** : Tableau récapitulatif & "La Règle d'Or en une phrase".
 
+### Le Coach Vocal
+- Récitation d'Al-Fatiha et des sourates 93 à 114, texte Tanzil coloré selon les règles, au micro ou depuis un enregistrement importé.
+- Mesures faites sur l'appareil (`src/coach/dsp.ts`) : hauteur, dérive, tremblement, souffle, durée des sons tenus. **Les mots et les lettres ne sont pas reconnus** : les règles du passage se notent à l'oreille.
+- Exercices de voix (note droite, souffle, ancrage, glissade) et de durée (madds, ghunna) au tempo de l'élève.
+- Données générées par `scripts/build_coach_data.py`, qui vérifie chaque verset et chaque annotation.
+
 ### 2. Le Cahier d'Erreurs Intelligent (Objectif 0 Faute)
 - Enregistrement automatique de chaque hésitation ou erreur de quiz dans un cahier de révision persistant.
 - Rappel des pièges fréquents (*Lahn Khafī* et *Lahn Jalī*).

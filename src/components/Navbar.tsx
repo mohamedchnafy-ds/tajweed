@@ -14,7 +14,7 @@ export const STEPS: { id: LessonStep; label: string; short: string }[] = [
 ];
 
 interface NavbarProps {
-  currentTab: 'chapters' | 'lesson' | 'makharij';
+  currentTab: 'chapters' | 'lesson' | 'makharij' | 'coach';
   currentStep: LessonStep;
   onSelectStep: (step: LessonStep) => void;
   onBackToChapters: () => void;
@@ -45,6 +45,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     ? { kicker: `Chapitre ${selectedChapterNumber}`, title: selectedChapterTitle }
     : currentTab === 'makharij'
     ? { kicker: 'Laboratoire', title: 'Makhārij & Sifāt' }
+    : currentTab === 'coach'
+    ? { kicker: 'Récitation', title: 'Coach vocal' }
     : null;
 
   return (
