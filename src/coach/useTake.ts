@@ -15,6 +15,7 @@ export function useTake(onResult: (r: Analysis) => void) {
   const [isPlaying, setIsPlaying] = useState(false);
   const live = useRef<number[]>([]);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const samples = useRef<Float32Array | null>(null);
   const session = useRef<{ stop: (keep: boolean) => void } | null>(null);
   const job = useRef(0);
   const cb = useRef(onResult);
@@ -32,6 +33,7 @@ export function useTake(onResult: (r: Analysis) => void) {
     session.current?.stop(false);
     clearAudio();
     live.current = [];
+    samples.current = null;
     setResult(null); setError(null); setSeconds(0); setState('idle');
   }, []);
 
@@ -47,8 +49,8 @@ export function useTake(onResult: (r: Analysis) => void) {
       const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * SR), SR);
       const src = off.createBufferSource();
       src.buffer = decoded; src.connect(off.destination); src.start();
-      const samples = (await off.startRendering()).getChannelData(0);
-      const r = analyse(samples);
+      const sound = (await off.startRendering()).getChannelData(0);
+      const r = analyse(sound);
       if (id !== job.current) return;
       clearAudio();
       const a = new Audio(URL.createObjectURL(blob));
@@ -58,6 +60,7 @@ export function useTake(onResult: (r: Analysis) => void) {
       if (r.voicedSec < 0.4 || !r.phrases.length) {
         setError("Je n'entends pas assez de voix. Rapprochez le téléphone et recommencez."); setState('idle'); return;
       }
+      samples.current = sound;
       setResult(r); setState('done'); cb.current(r);
     } catch (e) {
       if (id !== job.current) return;
@@ -142,7 +145,7 @@ export function useTake(onResult: (r: Analysis) => void) {
   };
 
   return {
-    state, result, error, seconds, isPlaying, live, audio, start, reset, play,
+    state, result, error, seconds, isPlaying, live, audio, samples, start, reset, play,
     stop: () => session.current?.stop(true),
     importFile: (f: File) => { reset(); void load(f); },
   };

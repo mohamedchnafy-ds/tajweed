@@ -5,6 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? '/tajweed/' : '/',
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({
@@ -28,7 +29,13 @@ export default defineConfig(({ command }) => ({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // L'écoute mot à mot pèse environ 40 Mo : gardée après le premier usage, jamais téléchargée d'avance.
+        runtimeCaching: [{
+          urlPattern: /\.(?:onnx|wasm)$/,
+          handler: 'CacheFirst',
+          options: { cacheName: 'ecoute-mot-a-mot', expiration: { maxEntries: 4 }, cacheableResponse: { statuses: [200] } }
+        }]
       }
     })
   ],
