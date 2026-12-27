@@ -6,7 +6,7 @@ import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Wor
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
 import { useWords } from '../coach/words/useWords';
-import { KIND_ORDER, KIND_RULES, remark } from '../coach/words/remarks';
+import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark } from '../coach/words/remarks';
 import type { Check as WordResult } from '../coach/words/align';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
@@ -182,12 +182,40 @@ const Sheikh: React.FC<{ s: number; from: number; to: number; stopWhen: boolean 
 
 type PassageVerse = { n: number; words: Word[] };
 
-/** Écoute mot à mot, limitée aux règles que le modèle entend de façon fiable. */
+/** Le mot fautif : seule la partie touchée par la règle garde sa couleur. */
+const FaultyWord: React.FC<{ word: Word; rule: string | null }> = ({ word, rule }) => {
+  const fam = rule ? RULES[rule].fam : null, marked = fam && word.parts.some(p => p.fam === fam);
+  return <>{word.parts.map((p, i) => (
+    <span key={i} style={marked ? (p.fam === fam ? { color: FAMILY_COLOR[fam] } : { opacity: 0.45 }) : undefined}>{p.t}</span>
+  ))}</>;
+};
+
+const HusaryVerse: React.FC<{ s: number; v: number }> = ({ s, v }) => {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false), [failed, setFailed] = useState(false);
+  useEffect(() => () => audio.current?.pause(), []);
+  const toggle = () => {
+    if (playing) { audio.current?.pause(); return; }
+    const a = audio.current ?? new Audio(husaryUrl(s, v));
+    audio.current = a; a.currentTime = 0; setFailed(false);
+    a.onplay = () => setPlaying(true);
+    a.onpause = a.onended = () => setPlaying(false);
+    a.play().catch(() => { setPlaying(false); setFailed(true); });
+  };
+  return (
+    <button className="btn btn-secondary" onClick={toggle}>
+      {playing ? <Pause className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}{failed ? 'Écoute indisponible' : playing ? 'Pause' : `Al-Husary, verset ${v}`}
+    </button>
+  );
+};
+
+/** Écoute mot à mot : les fautes sont montrées dans le verset, puis expliquées une par une. */
 const WordCheck: React.FC<{
   take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; onEnable: () => void;
-  onWord: (id: string) => void;
-}> = ({ take, surahNumber, verses, auto, onEnable, onWord }) => {
+  onWord: (id: string) => void; openDrill: (id: string) => void;
+}> = ({ take, surahNumber, verses, auto, onEnable, onWord, openDrill }) => {
   const { state, listen, reset } = useWords();
+  const list = useRef<HTMLDivElement>(null);
   const words = useMemo(() => verses.flatMap(v => v.words.map((w, i) => ({ n: v.n, i, word: w, end: i === v.words.length - 1 }))), [verses]);
   const start = () => {
     const samples = take.samples.current, result = take.result;
@@ -199,23 +227,55 @@ const WordCheck: React.FC<{
   latest.current = start;
   useEffect(() => { if (take.result && auto) latest.current(); else reset(); }, [take.result, auto, reset]);
 
-  const ruleOf = (c: WordResult) => {
+  const ruleOf = (c: WordResult): string | null => {
+    const rules = KIND_RULES[c.kind];
+    if (!rules) return null;
     const near = [words[c.word], words[c.word + 1]].flatMap(w => w?.word.rules ?? []);
-    return KIND_RULES[c.kind].find(r => words[c.word]?.word.rules.includes(r)) ?? KIND_RULES[c.kind].find(r => near.includes(r)) ?? KIND_RULES[c.kind][0];
+    return rules.find(r => words[c.word]?.word.rules.includes(r)) ?? rules.find(r => near.includes(r)) ?? rules[0];
   };
 
   const reading = state.step === 'done' ? state.reading : null;
   const known = reading && reading.coverage >= 0.25;
-  const faults = reading?.checks.filter(c => c.ok === false) ?? [];
-  const judged = reading?.checks.filter(c => c.ok !== null) ?? [];
-  const kinds = KIND_ORDER.map(k => ({ k, all: judged.filter(c => c.kind === k) })).filter(x => x.all.length);
+  const checks = reading?.checks ?? [];
+  const faults = checks.filter(isFault), doubts = checks.filter(isDoubt);
+  const kinds = KIND_ORDER.map(k => ({ k, all: checks.filter(c => c.kind === k && c.ok !== null) })).filter(x => x.all.length);
+  const unmeasured = checks.filter(isUnmeasured).length;
   const missed = reading ? words.length - reading.heardWords.length : 0;
+  const mark = (w: number) => (faults.some(c => c.word === w) ? 'fault' : doubts.some(c => c.word === w) ? 'doubt' : null);
+  const show = (w: number) => {
+    const el = list.current?.querySelector<HTMLElement>(`[data-word="${w}"]`);
+    el?.closest('details')?.setAttribute('open', '');
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  const item = (c: WordResult, i: number) => {
+    const w = words[c.word], id = ruleOf(c), { heard, fix } = remark(c), sure = isFault(c), drill = id && RULES[id].d;
+    return (
+      <li key={i} data-word={c.word} className="p-4 space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h4 className="font-semibold" style={id ? { color: FAMILY_COLOR[RULES[id].fam] } : undefined}>{id ? RULES[id].n : doubtName(c)}</h4>
+            <p className="text-sm text-muted">Verset {w.n}, mot {w.i + 1}</p>
+          </div>
+          <span className="ar text-4xl !leading-[1.6]" dir="rtl" lang="ar"><FaultyWord word={w.word} rule={id} /></span>
+        </div>
+        <p className="leading-relaxed"><b>{sure ? 'Entendu' : 'À vérifier'} :</b> {heard}</p>
+        <p className="leading-relaxed"><b>À faire :</b> {fix}</p>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-secondary" onClick={() => take.play(Math.max(0, c.t - 0.8))}><Play className="w-4 h-4" />M'écouter ici</button>
+          <HusaryVerse s={surahNumber} v={w.n} />
+          {drill && <button className="btn btn-primary" onClick={() => openDrill(drill)}>S'exercer</button>}
+          {id && <button className="btn btn-ghost" onClick={() => onWord(`${w.n}.${w.i}`)}><BookOpen className="w-4 h-4" />Voir la règle</button>}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <section className="space-y-4">
       <div>
         <h3 className="font-display text-xl">Votre tajwīd, mot à mot</h3>
-        <p className="text-sm text-muted mt-1">Le coach écoute la qalqala, la ghunna, l'idghâm, l'iqlâb et l'ikhfâ'. Il ne juge ni les lettres, ni les voyelles, ni les madds.</p>
+        <p className="text-sm text-muted mt-1">Le coach écoute les madds, la ghunna, la qalqala et les règles du noûn. Il vous montre où reprendre et comment.</p>
       </div>
       <div aria-live="polite" className="empty:hidden">
         {state.step === 'load' && <p className="well p-4 text-sm tabular-nums">Préparation de l'écoute… {Math.round(state.progress * 100)} %</p>}
@@ -235,46 +295,57 @@ const WordCheck: React.FC<{
         </div>
       )}
       {known && (
-        <>
-          <p className="font-semibold">
-            {!reading?.checks.length ? 'Ce passage ne contient aucune de ces règles.'
-              : !judged.length ? "Aucune de ces règles n'a pu être vérifiée dans cette prise."
-              : faults.length ? `${faults.length} endroit${faults.length > 1 ? 's' : ''} à réécouter` : 'Rien à reprendre sur ces règles.'}
+        <div ref={list} className="space-y-4">
+          <p className="font-display text-2xl">
+            {faults.length ? `${faults.length} erreur${faults.length > 1 ? 's' : ''} à corriger`
+              : kinds.length ? 'Aucune erreur entendue sur ces règles.' : "Aucune de ces règles n'a pu être vérifiée."}
           </p>
-          {faults.length > 0 && (
-            <ul className="surface divide-y divide-line">
-              {faults.map((c, i) => {
-                const w = words[c.word], id = ruleOf(c);
+          <div className="surface p-4 text-center">
+            <p className="ar text-[28px] sm:text-[36px] !leading-[2.3]" dir="rtl" lang="ar">
+              {words.map((w, i) => {
+                const m = mark(i), text = w.word.parts.map(p => p.t).join('');
                 return (
-                  <li key={i} className="p-4 space-y-2">
-                    <div className="flex items-baseline justify-between gap-4">
-                      <span className="text-sm"><b style={{ color: FAMILY_COLOR[RULES[id].fam] }}>{RULES[id].n}</b><span className="block text-muted">Verset {w.n}</span></span>
-                      <span className="ar text-3xl" dir="rtl" lang="ar"><Arabic word={w.word} /></span>
-                    </div>
-                    <p className="leading-relaxed">{remark(c)}</p>
-                    <div className="flex flex-wrap gap-2">
-                      <button className="btn btn-secondary" onClick={() => take.play(Math.max(0, c.t - 0.8))}><Play className="w-4 h-4" />Réécouter</button>
-                      <button className="btn btn-ghost" onClick={() => onWord(`${w.n}.${w.i}`)}><BookOpen className="w-4 h-4" />Voir la règle</button>
-                    </div>
-                  </li>
+                  <React.Fragment key={i}>
+                    {m
+                      ? <button className={`rounded-lg px-1 ${m === 'fault' ? 'word-fault' : 'word-doubt'}`} aria-label={`${text}, ${m === 'fault' ? 'erreur' : 'à vérifier'}, verset ${w.n}`} onClick={() => show(i)}>{text}</button>
+                      : text}{' '}
+                    {w.end && <span className="text-[0.62em] text-gilt">﴿{arabicNumber(w.n)}﴾ </span>}
+                  </React.Fragment>
                 );
               })}
-            </ul>
+            </p>
+            {(faults.length > 0 || doubts.length > 0) && (
+              <p className="text-sm text-muted mt-2">
+                {faults.length > 0 && <><span className="word-fault rounded px-1.5">Erreur</span>{' '}</>}
+                {doubts.length > 0 && <><span className="word-doubt rounded px-1.5">À vérifier</span>{' '}</>}
+                Touchez un mot pour voir comment le corriger.
+              </p>
+            )}
+          </div>
+          {faults.length > 0 && <ul className="surface divide-y divide-line">{faults.map(item)}</ul>}
+          {doubts.length > 0 && (
+            <details className="surface">
+              <summary className="p-4 cursor-pointer font-semibold">À vérifier à l'oreille ({doubts.length})
+                <span className="block text-sm text-muted font-normal">Lettres, voyelles, chaddas et izhâr : le coach s'y trompe plus souvent.</span></summary>
+              <ul className="divide-y divide-line border-t border-line">{doubts.map(item)}</ul>
+            </details>
           )}
           {kinds.length > 0 && (
             <ul className="text-sm text-muted space-y-1">
               {kinds.map(({ k, all }) => {
-                const bad = all.filter(c => !c.ok).length;
-                return <li key={k}>{RULES[KIND_RULES[k][0]].n} : {all.length} endroit{all.length > 1 ? 's' : ''} écouté{all.length > 1 ? 's' : ''}, {bad ? `${bad} à revoir` : 'rien à signaler'}</li>;
+                const bad = all.filter(isFault).length;
+                return <li key={k}>{RULES[KIND_RULES[k]![0]].n} : {all.length} endroit{all.length > 1 ? 's' : ''} écouté{all.length > 1 ? 's' : ''}, {bad ? `${bad} à revoir` : 'rien à signaler'}</li>;
               })}
             </ul>
           )}
           <p className="text-sm text-muted">
+            {unmeasured > 0 && `${unmeasured} madd${unmeasured > 1 ? 's' : ''} allongé${unmeasured > 1 ? 's' : ''} n'${unmeasured > 1 ? 'ont' : 'a'} pas pu être mesuré${unmeasured > 1 ? 's' : ''} : récitez un verset de plus, le coach a besoin de vos madds naturels pour connaître votre rythme. `}
             {missed > 0 && `${missed} mot${missed > 1 ? 's' : ''} du passage ${missed > 1 ? "n'ont" : "n'a"} pas été reconnu${missed > 1 ? 's' : ''}. `}
-            {judged.length > 0 && 'Le coach peut se tromper : réécoutez avant de corriger. '}
-            {judged.some(c => c.kind === 'k') && "Il laisse passer beaucoup d'ikhfâ' mal faits, même quand il ne signale rien."}
+            {kinds.length > 0 && 'Le coach peut se tromper : réécoutez avant de corriger. '}
+            {kinds.some(x => x.k === 'k') && "Il laisse passer beaucoup d'ikhfâ' mal faits. "}
+            Il ne juge pas encore le madd de l'arrêt ni les lettres emphatiques.
           </p>
-        </>
+        </div>
       )}
     </section>
   );
@@ -404,7 +475,7 @@ const Recite: React.FC<{
               <p className="text-sm text-muted mt-2">Dernière fois sur ce passage : souffle {fr(previous.breath)} s, étendue {fr(previous.range)} demi-tons.</p>
             )}
           </section>
-          <WordCheck take={take} surahNumber={prefs.surah} verses={verses} auto={prefs.words} onEnable={() => setPrefs({ words: true })}
+          <WordCheck openDrill={openDrill} take={take} surahNumber={prefs.surah} verses={verses} auto={prefs.words} onEnable={() => setPrefs({ words: true })}
             onWord={id => { setFocus(null); setPicked(id); setTimeout(() => card.current?.scrollIntoView({ block: 'center' }), 50); }} />
           <section>
             <h3 className="font-display text-xl">Votre tajwīd, à l'oreille</h3>

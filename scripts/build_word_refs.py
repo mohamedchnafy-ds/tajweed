@@ -12,7 +12,11 @@ S'arrête en erreur si les formes mises bout à bout ne redonnent pas la phonét
 """
 import importlib.util, json, os, random, sys
 
-KINDS = {'qalqalah': 'q', 'ghunnah': 'g', 'idgham_ghunnah': 'd', 'idgham': 'l', 'ikhfa': 'k', 'iqlab': 'b'}
+KINDS = {'qalqalah': 'q', 'ghunnah': 'g', 'idgham_ghunnah': 'd', 'idgham': 'l', 'ikhfa': 'k', 'iqlab': 'b', 'shadda': 'h'}
+# n : madd naturel, l'étalon de durée ; s, t, z : munfasil, muttasil, lâzim. Le madd de l'arrêt accepte 2, 4 ou 6 temps : rien à juger.
+MADDS = {'NormalMaddRule': 'n', 'MonfaselMaddRule': 's', 'MottaselMaddRule': 't', 'MottaselMaddPauseRule': 't', 'LazemMaddRule': 'z'}
+THROAT = 'ءهعحغخ'
+code = lambda u: MADDS.get(u.rule) if u.kind == 'madd' else KINDS.get(u.kind)
 
 
 def load_imam(path):
@@ -21,12 +25,21 @@ def load_imam(path):
     return m
 
 
+def rules(r):
+    """Toutes les règles repérées ; i : izhâr, un noûn sans voyelle devant une lettre de la gorge."""
+    out = [[code(u), u.s, u.e, u.word] for u in r.units if code(u)]
+    for i, c in enumerate(r.phonemes[:-1]):
+        if c == 'ن' and r.phonemes[i + 1] in THROAT:
+            out.append(['i', i, i + 1, next(k for k, (a, b) in enumerate(r.spans) if a <= i < b)])
+    return sorted(out, key=lambda x: x[1])
+
+
 def form(imam, words, a, w, b):
     """Le mot w tel qu'il sonne dans words[a:b] récité d'un souffle."""
     r = imam.expected(words[a:b]); k = w - a
     s = r.spans[k][0] if k else 0
     e = r.spans[k + 1][0] if k + 1 < b - a else len(r.phonemes)
-    units = [[KINDS[u.kind], u.s - s, u.e - s, u.word - k] for u in r.units if u.kind in KINDS and s <= u.s < e]
+    units = [[c, a - s, z - s, o - k] for c, a, z, o in rules(r) if s <= a < e]
     return [r.phonemes[s:e], units]
 
 
@@ -53,7 +66,7 @@ def check(imam, words, fs, ranges):
     bad = 0
     for a, b in ranges:
         r = imam.expected(words[a:b]); ph, units = join(fs, a, b)
-        want = [(KINDS[u.kind], u.s, u.e, u.word) for u in r.units if u.kind in KINDS]
+        want = [tuple(x) for x in rules(r)]
         if ph != r.phonemes or sorted(units) != sorted(want):
             bad += 1; print('ÉCART', words[a:b], ph, r.phonemes, set(units) ^ set(want))
     return bad

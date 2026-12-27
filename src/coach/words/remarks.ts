@@ -1,19 +1,46 @@
 import type { Check, Kind } from './align';
 
 /** Règles de l'app auxquelles chaque contrôle peut correspondre ; la première présente dans le mot est affichée. */
-export const KIND_RULES: Record<Kind, string[]> = {
+export const KIND_RULES: Partial<Record<Kind, string[]>> = {
   q: ['qalqalah'], g: ['ghunnah', 'idghaam_shafawi', 'ikhfa_shafawi'], d: ['idghaam_ghunnah', 'idghaam_shafawi'],
   l: ['idghaam_no_ghunnah'], k: ['ikhfa'], b: ['iqlab', 'ikhfa_shafawi'],
+  s: ['madd_munfasil'], t: ['madd_muttasil'], z: ['madd_6'], n: ['madd_2'],
 };
-export const KIND_ORDER: Kind[] = ['q', 'g', 'd', 'l', 'b', 'k'];
+/** Contrôles qui se trompent plus souvent, ou jamais éprouvés sur de vraies fautes : à réécouter, pas des fautes certaines. */
+const EAR: Partial<Record<Kind, { name: string; min: number }>> = {
+  h: { name: 'Chadda', min: 0.6 }, i: { name: 'Izhâr', min: 0.3 }, c: { name: 'Lettre', min: 0.9 }, v: { name: 'Voyelle', min: 0.9 },
+};
+export const KIND_ORDER: Kind[] = ['z', 't', 's', 'n', 'g', 'q', 'd', 'l', 'b', 'k'];
 
-export function remark(c: Check): string {
-  if (c.kind === 'q') return "Je n'entends pas le rebond. Fermez bien la lettre, puis relâchez-la d'un coup.";
-  if (c.kind === 'g') return 'La ghunna semble courte. Laissez sonner le nez deux temps.';
-  if (c.kind === 'b') return "Je n'entends pas le mîm caché. Joignez les lèvres sans les serrer et laissez sonner le nez.";
-  if (c.kind === 'k') return c.fault === 'clear'
-    ? "J'entends un « n » franc. Cachez-le : la langue ne touche pas le palais, seul le nez résonne."
-    : "L'ikhfâ' semble court. Laissez sonner le nez deux temps.";
-  if (c.fault === 'clear') return "J'entends encore le noûn. Fondez-le dans la lettre qui suit.";
-  return "La résonance de l'idghâm semble courte. Tenez la lettre avec le nez, deux temps.";
+export const isFault = (c: Check) => c.ok === false && !EAR[c.kind];
+export const isDoubt = (c: Check) => { const e = EAR[c.kind]; return !!e && c.ok === false && (c.prob ?? 0) >= e.min; };
+export const doubtName = (c: Check) => EAR[c.kind]?.name ?? '';
+/** Madd impossible à mesurer, faute d'assez de madds naturels dans la prise. */
+export const isUnmeasured = (c: Check) => 'stz'.includes(c.kind) && Number.isNaN(c.ratio);
+
+const VOWEL: Record<string, string> = { '\u064e': 'une fatha (a)', '\u064f': 'une damma (ou)', '\u0650': 'une kasra (i)' };
+const TARGET: Partial<Record<Kind, string>> = { s: '4 ou 5 temps', t: '4 ou 5 temps', z: '6 temps' };
+
+/** Ce que le coach a entendu, puis ce qu'il faut faire. */
+export function remark(c: Check): { heard: string; fix: string } {
+  if (TARGET[c.kind]) {
+    const beats = Math.max(1, Math.round((c.ratio ?? 1) * 2));
+    return { heard: `Vous avez tenu environ ${beats} temps, au lieu de ${TARGET[c.kind]}.`, fix: 'Gardez la voyelle ouverte et comptez les temps avant de passer au son suivant.' };
+  }
+  switch (c.kind) {
+    case 'n': return { heard: 'Cette voyelle longue est bien plus brève que les autres de votre récitation.', fix: 'Donnez-lui ses deux temps, comme aux autres.' };
+    case 'q': return { heard: "Je n'entends pas le rebond de la lettre.", fix: "Fermez bien la lettre, puis relâchez-la d'un coup, sans ajouter de voyelle." };
+    case 'g': return { heard: 'La résonance du nez est trop courte.', fix: 'Gardez la lettre fermée et laissez sonner le nez deux temps.' };
+    case 'b': return { heard: "Je n'entends pas le mîm caché.", fix: 'Joignez les lèvres sans les serrer et laissez sonner le nez deux temps.' };
+    case 'k': return c.fault === 'clear'
+      ? { heard: "J'entends un « n » franc.", fix: 'Cachez-le : la langue ne touche pas le palais, seul le nez résonne.' }
+      : { heard: 'La résonance du nez est trop courte.', fix: 'Laissez sonner le nez deux temps avant la lettre suivante.' };
+    case 'd': case 'l': return c.fault === 'clear'
+      ? { heard: "J'entends encore le noûn.", fix: 'Oubliez le « n » et passez directement à la lettre suivante, doublée.' }
+      : { heard: 'La résonance du nez est trop courte.', fix: 'Tenez la lettre avec le nez, deux temps.' };
+    case 'h': return { heard: 'La lettre doublée semble simple.', fix: 'Appuyez dessus : fermez, marquez, puis ouvrez.' };
+    case 'i': return { heard: 'Le noûn semble caché devant une lettre de la gorge.', fix: 'Prononcez un « n » net, sans le prolonger dans le nez.' };
+    case 'v': return { heard: `Je crois entendre ${VOWEL[c.got ?? '']} au lieu d'${VOWEL[c.letter]}.`, fix: 'Réécoutez la voyelle, puis comparez avec Al-Husary.' };
+    default: return { heard: `Je crois entendre ${c.got} au lieu de ${c.letter}.`, fix: 'Réécoutez la lettre, puis comparez avec Al-Husary.' };
+  }
 }

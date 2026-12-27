@@ -1,8 +1,9 @@
 /* Compare ce que le modèle a entendu à ce qu'il fallait entendre, mot par mot.
-   Adapté de imam.py, HisnLabs Tajweed v2 (Apache-2.0). Seules les règles fiables aux essais sont jugées. */
+   Adapté de imam.py, HisnLabs Tajweed v2 (Apache-2.0). Voir remarks.ts pour ce qui est affirmé et ce qui reste à vérifier à l'oreille. */
 
-/** q : qalqala, g : ghunna, d : idghâm avec ghunna, l : idghâm sans ghunna, k : ikhfâ', b : iqlâb. */
-export type Kind = 'q' | 'g' | 'd' | 'l' | 'k' | 'b';
+/** q : qalqala, g : ghunna, d : idghâm avec ghunna, l : idghâm sans ghunna, k : ikhfâ', b : iqlâb,
+    s : madd munfasil, t : madd muttasil, z : madd lâzim, n : madd naturel, h : chadda, i : izhâr, c : lettre, v : voyelle. */
+export type Kind = 'q' | 'g' | 'd' | 'l' | 'k' | 'b' | 's' | 't' | 'z' | 'n' | 'h' | 'i' | 'c' | 'v';
 type Unit = [Kind, number, number, number];
 export type Form = [string, Unit[]];
 /** Enchaîné, arrêt après, départ dessus, mot seul. Voir scripts/build_word_refs.py. */
@@ -10,10 +11,15 @@ export type WordForms = (Form | null)[];
 
 export interface Heard { text: string; probs: number[]; times: number[] }
 /** ok : null quand le modèle n'est pas assez sûr pour se prononcer. */
-export interface Check { word: number; kind: Kind; ok: boolean | null; fault?: 'absent' | 'short' | 'clear'; letter: string; t: number }
+export interface Check { word: number; kind: Kind; ok: boolean | null; fault?: 'absent' | 'short' | 'clear'; letter: string; t: number; ratio?: number; prob?: number; got?: string }
 export interface Reading { checks: Check[]; heardWords: number[]; coverage: number }
 
 const MIN_PROB = 0.3;
+/** Un madd allongé dure au moins deux madds naturels du même récitateur ; en dessous de ce rapport, il est trop court. */
+export const SHORT_MADD = 1.85;
+/** Un madd naturel nettement plus bref que les autres a perdu sa longueur. */
+const DROPPED = 0.7;
+const LONG = 'اۥۦ', HARAKAT = 'َُِ', MIN_NATURAL = 2;
 const STOP = 2, JOIN_VERSES = 1, REPEAT = 1, BACK = 4, LEAD_IN = 0.5, UNREAD = 0.6;
 const NOT_CORE = new Set('اۥۦَُِںڇ۾ـٲؙ۪ۜ');
 
@@ -91,11 +97,11 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
   // Texte attendu tel qu'il a été récité, et position entendue de chaque son attendu.
   let ref = '';
   const b: number[] = [0], units: { kind: Kind; s: number; e: number; word: number; visit: number }[] = [];
-  const visits: { word: number; core: number; hit: number }[] = [];
+  const visits: { word: number; form: number; core: number; hit: number }[] = [];
   let open = -1;
   const visit = (n: number) => {
     const w = n >> 2, f = words[w][n & 3]!; open = visits.length;
-    visits.push({ word: w, core: 0, hit: 0 });
+    visits.push({ word: w, form: n & 3, core: 0, hit: 0 });
     for (const [kind, s, e, o] of f[1]) units.push({ kind, s: ref.length + s, e: ref.length + e, word: w + o, visit: open });
   };
   for (const { s, j, how } of steps) {
@@ -108,6 +114,7 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
   }
 
   const clear = visits.map(v => v.hit >= Math.max(1, v.core * 0.5));
+  const lastOfBreath = (v: number) => visits[v].form % 2 === 1;
   const count = (t: string, c: string) => t.split(c).length - 1;
   const run = (a: number, z: number, c: string) => {
     let k = Math.max(0, a); while (k < z && h[k] !== c) k++;
@@ -115,13 +122,33 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
     let s = k, e = k; while (s > 0 && h[s - 1] === c) s--; while (e < h.length && h[e] === c) e++;
     return e - s;
   };
+  /** Durée d'une voyelle, de son attaque au son suivant ; NaN si elle ne s'entend pas ou si rien ne la suit. */
+  const vowel = (u: (typeof units)[number]) => {
+    const c = ref[u.s], from = Math.max(0, b[u.s] - 1), to = Math.min(h.length, b[u.e] + 1);
+    let k = from; while (k < to && h[k] !== c) k++;
+    let s = k, e = k;
+    if (k < to) { while (s > 0 && h[s - 1] === c) s--; while (e < h.length && h[e] === c) e++; if (s > 0 && HARAKAT.includes(h[s - 1])) s--; }
+    else { // Voyelle si brève que le modèle n'écrit qu'une voyelle courte.
+      k = from; while (k < to && h[k] !== HARAKAT[LONG.indexOf(c)]) k++;
+      if (k >= to) return NaN;
+      s = k; e = k + 1;
+    }
+    return e < h.length ? heard.times[e] - heard.times[s] : NaN;
+  };
+  const natural = units.filter(u => u.kind === 'n' && clear[u.visit] && !lastOfBreath(u.visit)).map(vowel).filter(d => d > 0.08 && d < 2).sort((x, y) => x - y);
+  const unit = natural.length >= MIN_NATURAL ? (natural[(natural.length - 1) >> 1] + natural[natural.length >> 1]) / 2 : NaN;
+
   const last = new Map<string, Check>();
   units.forEach(u => {
     const hs = b[u.s], he = b[u.e], c = ref[u.s], golden = u.e - u.s;
     const near = h.slice(Math.max(0, hs - 1), he + 1);
     const extraNun = count(h.slice(Math.max(0, hs - 2), he), 'ن') > count(ref.slice(Math.max(0, u.s - 2), u.e), 'ن');
+    const ratio = 'stzn'.includes(u.kind) ? vowel(u) / unit : undefined;
     let fault: Check['fault'];
-    if (u.kind === 'q') { if (!near.includes('ڇ')) fault = 'absent'; }
+    if (ratio !== undefined) { if (ratio < (u.kind === 'n' ? DROPPED : SHORT_MADD)) fault = 'short'; }
+    else if (u.kind === 'h') { if (run(hs - 1, he + 1, c) === 1) fault = 'short'; }
+    else if (u.kind === 'i') { if (!h.slice(hs, he + 1).includes('ن') && /[ں۾]/.test(near)) fault = 'absent'; }
+    else if (u.kind === 'q') { if (!near.includes('ڇ')) fault = 'absent'; }
     else if (u.kind === 'b') { if (!near.includes('۾')) fault = 'absent'; }
     else if (u.kind === 'l') { if (extraNun) fault = 'clear'; }
     else if (u.kind === 'k') {
@@ -137,15 +164,27 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
     // Un mot repris remplace sa première lecture ; deux fois la même règle dans un mot font deux remarques.
     const rank = units.filter(x => x.visit === u.visit && x.word === u.word && x.kind === u.kind).indexOf(u);
     last.set(`${u.kind}${u.word}.${rank}`, {
-      word: u.word, kind: u.kind, ok: !known || (fault && !sure) ? null : !fault, fault: known && sure ? fault : undefined,
-      letter: u.kind === 'q' ? ref[u.s - 1] : c, t: heard.times[Math.min(hs, h.length - 1)],
+      word: u.word, kind: u.kind, ok: !known || Number.isNaN(ratio) || (fault && !sure) ? null : !fault, fault: known && sure ? fault : undefined,
+      letter: u.kind === 'q' ? ref[u.s - 1] : c, t: heard.times[Math.min(hs, h.length - 1)], ratio, prob: seg.length ? Math.min(...seg) : 0,
     });
   });
+  // Lettres et voyelles entendues à la place d'une autre.
+  let v = -1, at = 0;
+  const swaps: Check[] = [];
+  for (const { s, j, how } of steps) {
+    if (how >= 0 || v < 0) { v++; if (how >= 0) continue; }
+    if (how === -1) continue;
+    const want = sym[s], got = how === -2 ? h[j - 1] : '', p = heard.probs[j - 1] ?? 0;
+    at++;
+    if (at <= 3 || !clear[v] || want === got || !got) continue;
+    const vowels = HARAKAT.includes(want) && HARAKAT.includes(got), letters = !NOT_CORE.has(want) && !NOT_CORE.has(got);
+    if (vowels || letters) swaps.push({ word: visits[v].word, kind: vowels ? 'v' : 'c', ok: false, letter: want, got, t: heard.times[j - 1], prob: Math.min(p, heard.probs[j - 2] ?? 1, heard.probs[j] ?? 1) });
+  }
   const core = words.reduce((n, w) => n + [...w[3]![0]].filter(c => !NOT_CORE.has(c)).length, 0);
   const best = new Map<number, number>();
   visits.forEach(v => best.set(v.word, Math.max(best.get(v.word) ?? 0, v.hit)));
   return {
-    checks: [...last.values()].sort((x, y) => x.word - y.word || x.t - y.t),
+    checks: [...last.values(), ...swaps].sort((x, y) => x.word - y.word || x.t - y.t),
     heardWords: [...new Set(visits.filter((_, i) => clear[i]).map(v => v.word))],
     coverage: [...best.values()].reduce((a, x) => a + x, 0) / Math.max(1, core),
   };
