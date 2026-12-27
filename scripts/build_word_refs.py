@@ -13,8 +13,8 @@ S'arrête en erreur si les formes mises bout à bout ne redonnent pas la phonét
 import importlib.util, json, os, random, sys
 
 KINDS = {'qalqalah': 'q', 'ghunnah': 'g', 'idgham_ghunnah': 'd', 'idgham': 'l', 'ikhfa': 'k', 'iqlab': 'b', 'shadda': 'h'}
-# n : madd naturel, l'étalon de durée ; s, t, z : munfasil, muttasil, lâzim. Le madd de l'arrêt accepte 2, 4 ou 6 temps : rien à juger.
-MADDS = {'NormalMaddRule': 'n', 'MonfaselMaddRule': 's', 'MottaselMaddRule': 't', 'MottaselMaddPauseRule': 't', 'LazemMaddRule': 'z'}
+# n : madd naturel, l'étalon de durée ; s, t, z : munfasil, muttasil, lâzim. a : madd de l'arrêt, 2, 4 ou 6 temps au choix.
+MADDS = {'NormalMaddRule': 'n', 'MonfaselMaddRule': 's', 'MottaselMaddRule': 't', 'MottaselMaddPauseRule': 't', 'LazemMaddRule': 'z', 'AaredMaddRule': 'a'}
 THROAT = 'ءهعحغخ'
 code = lambda u: MADDS.get(u.rule) if u.kind == 'madd' else KINDS.get(u.kind)
 
@@ -31,7 +31,15 @@ def rules(r):
     for i, c in enumerate(r.phonemes[:-1]):
         if c == 'ن' and r.phonemes[i + 1] in THROAT:
             out.append(['i', i, i + 1, next(k for k, (a, b) in enumerate(r.spans) if a <= i < b)])
-    return sorted(out, key=lambda x: x[1])
+    # e : lettre qui doit sonner lourd ; f : râ' qui doit rester léger.
+    at = 0
+    for s in r.sifat:
+        a, at = at, at + len(s.phonemes)
+        if r.phonemes[a:at] != s.phonemes: sys.exit('sifat décalées')
+        heavy = s.tafkheem_or_taqeeq != 'moraqaq'
+        if s.phonemes[0] in 'رخصضغطقظ' and (heavy or s.phonemes[0] == 'ر'):
+            out.append(['e' if heavy else 'f', a, at, next(k for k, (x, y) in enumerate(r.spans) if x <= a < y)])
+    return sorted(out, key=lambda x: x[1:3])
 
 
 def form(imam, words, a, w, b):

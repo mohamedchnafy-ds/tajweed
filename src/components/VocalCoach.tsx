@@ -6,7 +6,7 @@ import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Wor
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
 import { useWords } from '../coach/words/useWords';
-import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark } from '../coach/words/remarks';
+import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark, stopMadds } from '../coach/words/remarks';
 import type { Check as WordResult } from '../coach/words/align';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
@@ -239,6 +239,7 @@ const WordCheck: React.FC<{
   const checks = reading?.checks ?? [];
   const faults = checks.filter(isFault), doubts = checks.filter(isDoubt);
   const kinds = KIND_ORDER.map(k => ({ k, all: checks.filter(c => c.kind === k && c.ok !== null) })).filter(x => x.all.length);
+  const stops = stopMadds(checks);
   const unmeasured = checks.filter(isUnmeasured).length;
   const missed = reading ? words.length - reading.heardWords.length : 0;
   const mark = (w: number) => (faults.some(c => c.word === w) ? 'fault' : doubts.some(c => c.word === w) ? 'doubt' : null);
@@ -326,7 +327,7 @@ const WordCheck: React.FC<{
           {doubts.length > 0 && (
             <details className="surface">
               <summary className="p-4 cursor-pointer font-semibold">À vérifier à l'oreille ({doubts.length})
-                <span className="block text-sm text-muted font-normal">Lettres, voyelles, chaddas et izhâr : le coach s'y trompe plus souvent.</span></summary>
+                <span className="block text-sm text-muted font-normal">Lettres, emphase, voyelles, chaddas, izhâr et arrêts : le coach n'en est pas sûr.</span></summary>
               <ul className="divide-y divide-line border-t border-line">{doubts.map(item)}</ul>
             </details>
           )}
@@ -339,11 +340,11 @@ const WordCheck: React.FC<{
             </ul>
           )}
           <p className="text-sm text-muted">
+            {stops.length > 1 && `Vos madds de l'arrêt durent à peu près ${stops.join(', ')} temps, dans l'ordre du passage${new Set(stops).size > 1 ? ' : choisissez une longueur et gardez-la' : ''}. `}
             {unmeasured > 0 && `${unmeasured} madd${unmeasured > 1 ? 's' : ''} allongé${unmeasured > 1 ? 's' : ''} n'${unmeasured > 1 ? 'ont' : 'a'} pas pu être mesuré${unmeasured > 1 ? 's' : ''} : récitez un verset de plus, le coach a besoin de vos madds naturels pour connaître votre rythme. `}
             {missed > 0 && `${missed} mot${missed > 1 ? 's' : ''} du passage ${missed > 1 ? "n'ont" : "n'a"} pas été reconnu${missed > 1 ? 's' : ''}. `}
             {kinds.length > 0 && 'Le coach peut se tromper : réécoutez avant de corriger. '}
             {kinds.some(x => x.k === 'k') && "Il laisse passer beaucoup d'ikhfâ' mal faits. "}
-            Il ne juge pas encore le madd de l'arrêt ni les lettres emphatiques.
           </p>
         </div>
       )}
