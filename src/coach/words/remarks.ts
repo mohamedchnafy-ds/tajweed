@@ -1,3 +1,4 @@
+import type { Word } from '../text';
 import type { Check, Kind } from './align';
 
 /** Règles de l'app auxquelles chaque contrôle peut correspondre ; la première présente dans le mot est affichée. */
@@ -13,9 +14,15 @@ const EAR: Partial<Record<Kind, { name: string; min: number }>> = {
 };
 export const KIND_ORDER: Kind[] = ['z', 't', 's', 'n', 'g', 'q', 'd', 'l', 'b', 'k'];
 
+/** La règle de l'app à montrer pour ce contrôle : d'abord celle du mot, sinon celle du mot suivant (l'idghâm se joue entre deux mots). */
+export function ruleFor(kind: Kind, word?: Word, next?: Word): string | null {
+  const rules = KIND_RULES[kind];
+  return rules ? rules.find(r => word?.rules.includes(r)) ?? rules.find(r => next?.rules.includes(r)) ?? rules[0] : null;
+}
+
 export const isFault = (c: Check) => c.ok === false && !EAR[c.kind];
 export const isDoubt = (c: Check) => { const e = EAR[c.kind]; return !!e && c.ok === false && (c.prob ?? 0) >= e.min; };
-export const doubtName = (c: Check) => EAR[c.kind]?.name ?? '';
+export const doubtName = (c: Pick<Check, 'kind'>) => EAR[c.kind]?.name ?? '';
 /** Longueur approchée des madds de l'arrêt, dans l'ordre du passage : 2, 4 ou 6 temps. */
 export const stopMadds = (cs: Check[]) => cs.filter(c => c.kind === 'a' && c.ok !== null && c.ratio).map(c => (c.ratio! < 1.8 ? 2 : c.ratio! < 3.5 ? 4 : 6));
 /** Madd impossible à mesurer, faute d'assez de madds naturels dans la prise. */
@@ -25,7 +32,7 @@ const VOWEL: Record<string, string> = { '\u064e': 'une fatha (a)', '\u064f': 'un
 const TARGET: Partial<Record<Kind, string>> = { s: '4 ou 5 temps', t: '4 ou 5 temps', z: '6 temps' };
 
 /** Ce que le coach a entendu, puis ce qu'il faut faire. */
-export function remark(c: Check): { heard: string; fix: string } {
+export function remark(c: Pick<Check, 'kind' | 'fault' | 'letter' | 'ratio' | 'got'>): { heard: string; fix: string } {
   if (TARGET[c.kind]) {
     const beats = Math.max(1, Math.round((c.ratio ?? 1) * 2));
     return { heard: `Vous avez tenu environ ${beats} temps, au lieu de ${TARGET[c.kind]}.`, fix: 'Gardez la voyelle ouverte et comptez les temps avant de passer au son suivant.' };

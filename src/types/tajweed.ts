@@ -1,3 +1,5 @@
+import type { Check } from '../coach/words/align';
+
 export type TajweedCategory = 'beginner' | 'intermediate' | 'advanced' | 'mastery';
 
 export interface TajweedExample {
@@ -116,6 +118,11 @@ export interface MistakeRecord {
   retriedSuccessfully: boolean;
 }
 
+/** Une remarque du mot à mot. at : "verset.mot", mot compté depuis 0. sure : erreur affirmée, sinon à vérifier à l'oreille. */
+export interface WordNote extends Pick<Check, 'kind' | 'fault' | 'letter' | 'ratio' | 'got'> { at: string; sure: boolean }
+/** Ce que le mot à mot a entendu dans une prise. ok : mot reconnu -> règles réussies, une lettre par règle. */
+export interface TakeWords { ok: Record<string, string>; notes: WordNote[] }
+
 /** Une prise du coach vocal : seulement des chiffres, jamais le son. */
 export interface CoachTake {
   t: number;                              // date (ms)
@@ -125,6 +132,7 @@ export interface CoachTake {
   breath?: number;                        // souffle le plus long (s)
   range?: number;                         // étendue (demi-tons)
   self?: Record<string, boolean>;         // règle -> réussie, notée à l'oreille
+  words?: TakeWords;                      // absent si le mot à mot n'a pas été lancé
 }
 
 export interface UserStats {
