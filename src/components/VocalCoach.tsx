@@ -1,17 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Check, Headphones, Mic, Minus, Pause, Play, Plus, RotateCcw, Snail, Square, Upload } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Headphones, Mic, Minus, Pause, Play, Plus, RotateCcw, Snail, Square, Upload, Ear } from 'lucide-react';
 import { StepHeader } from './ui';
 import { DRILLS, Drill, FAMILY_COLOR, PRIORITY, RULES } from '../coach/rules';
 import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Word } from '../coach/text';
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
+import { useWords } from '../coach/words/useWords';
+import { KIND_ORDER, KIND_RULES, remark } from '../coach/words/remarks';
+import type { Check as WordResult } from '../coach/words/align';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
 import { CoachTake } from '../types/tajweed';
 
 const PREFS_KEY = 'tajweed_coach_prefs_v1';
-interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number }
-const DEFAULT_PREFS: Prefs = { surah: 1, from: 1, to: 7, beginner: true, beat: 0.45 };
+interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number; words: boolean }
+const DEFAULT_PREFS: Prefs = { surah: 1, from: 1, to: 7, beginner: true, beat: 0.45, words: false };
 const loadPrefs = (): Prefs => {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return DEFAULT_PREFS; }
 };
@@ -57,7 +60,8 @@ export const VocalCoach: React.FC<Props> = ({ onOpenChapter }) => {
       {view === 'progress' && <Progress takes={takes} openDrill={openDrill} />}
       <footer className="pt-5 border-t border-line text-xs text-muted leading-relaxed">
         Texte coranique : <a className="underline" href="https://tanzil.net">Tanzil Project</a>, édition uthmani. Repérage des règles :{' '}
-        <a className="underline" href="https://github.com/cpfair/quran-tajweed">quran-tajweed</a> (CC BY 4.0). Le son est analysé sur votre appareil, il n'est ni envoyé ni gardé.
+        <a className="underline" href="https://github.com/cpfair/quran-tajweed">quran-tajweed</a> (CC BY 4.0). Écoute mot à mot :{' '}
+        <a className="underline" href="https://huggingface.co/Hisnlabs/tajweed-v2">HisnLabs Tajweed v2</a> (Apache-2.0). Le son est analysé sur votre appareil, il n'est ni envoyé ni gardé.
         Le coach aide à s'entraîner ; il ne remplace pas l'oreille d'un professeur.
       </footer>
     </div>
@@ -174,6 +178,108 @@ const Sheikh: React.FC<{ s: number; from: number; to: number; stopWhen: boolean 
   );
 };
 
+/* ---------- Mot à mot ---------- */
+
+type PassageVerse = { n: number; words: Word[] };
+
+/** Écoute mot à mot, limitée aux règles que le modèle entend de façon fiable. */
+const WordCheck: React.FC<{
+  take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; onEnable: () => void;
+  onWord: (id: string) => void;
+}> = ({ take, surahNumber, verses, auto, onEnable, onWord }) => {
+  const { state, listen, reset } = useWords();
+  const words = useMemo(() => verses.flatMap(v => v.words.map((w, i) => ({ n: v.n, i, word: w, end: i === v.words.length - 1 }))), [verses]);
+  const start = () => {
+    const samples = take.samples.current, result = take.result;
+    if (!samples || !result) return;
+    const first = surah(surahNumber).v.filter(v => v[0] < verses[0].n).reduce((n, v) => n + v[1].split(' ').length, 0);
+    listen({ samples, phrases: result.phrases, surah: surahNumber, first, verseEnd: words.map(w => w.end) });
+  };
+  const latest = useRef(start);
+  latest.current = start;
+  useEffect(() => { if (take.result && auto) latest.current(); else reset(); }, [take.result, auto, reset]);
+
+  const ruleOf = (c: WordResult) => {
+    const near = [words[c.word], words[c.word + 1]].flatMap(w => w?.word.rules ?? []);
+    return KIND_RULES[c.kind].find(r => words[c.word]?.word.rules.includes(r)) ?? KIND_RULES[c.kind].find(r => near.includes(r)) ?? KIND_RULES[c.kind][0];
+  };
+
+  const reading = state.step === 'done' ? state.reading : null;
+  const known = reading && reading.coverage >= 0.25;
+  const faults = reading?.checks.filter(c => c.ok === false) ?? [];
+  const judged = reading?.checks.filter(c => c.ok !== null) ?? [];
+  const kinds = KIND_ORDER.map(k => ({ k, all: judged.filter(c => c.kind === k) })).filter(x => x.all.length);
+  const missed = reading ? words.length - reading.heardWords.length : 0;
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="font-display text-xl">Votre tajwīd, mot à mot</h3>
+        <p className="text-sm text-muted mt-1">Le coach écoute la qalqala, la ghunna, l'idghâm, l'iqlâb et l'ikhfâ'. Il ne juge ni les lettres, ni les voyelles, ni les madds.</p>
+      </div>
+      <div aria-live="polite" className="empty:hidden">
+        {state.step === 'load' && <p className="well p-4 text-sm tabular-nums">Préparation de l'écoute… {Math.round(state.progress * 100)} %</p>}
+        {state.step === 'listen' && <p className="well p-4 text-sm tabular-nums">J'écoute votre récitation… {Math.round(state.progress * 100)} %</p>}
+        {state.step === 'error' && (
+          <div className="well p-4 text-sm space-y-3">
+            <p>{state.network ? "L'écoute mot à mot n'a pas pu se charger. Vérifiez votre connexion." : "L'écoute de cette prise a échoué."}</p>
+            <button className="btn btn-secondary" onClick={start}><RotateCcw className="w-4 h-4" />Réessayer</button>
+          </div>
+        )}
+        {reading && !known && <p className="well p-4 text-sm">Je n'ai pas reconnu ce passage. Vérifiez la sourate et les versets choisis, puis récitez plus près du téléphone.</p>}
+      </div>
+      {state.step === 'idle' && (
+        <div className="surface p-5 space-y-3">
+          <p>Au premier usage, votre téléphone télécharge environ 40 Mo ; mieux vaut être en Wi-Fi. Votre voix, elle, reste sur l'appareil.</p>
+          <button className="btn btn-primary" onClick={() => { if (auto) start(); else onEnable(); }}><Ear className="w-4 h-4" />Vérifier mot à mot</button>
+        </div>
+      )}
+      {known && (
+        <>
+          <p className="font-semibold">
+            {!reading?.checks.length ? 'Ce passage ne contient aucune de ces règles.'
+              : !judged.length ? "Aucune de ces règles n'a pu être vérifiée dans cette prise."
+              : faults.length ? `${faults.length} endroit${faults.length > 1 ? 's' : ''} à réécouter` : 'Rien à reprendre sur ces règles.'}
+          </p>
+          {faults.length > 0 && (
+            <ul className="surface divide-y divide-line">
+              {faults.map((c, i) => {
+                const w = words[c.word], id = ruleOf(c);
+                return (
+                  <li key={i} className="p-4 space-y-2">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <span className="text-sm"><b style={{ color: FAMILY_COLOR[RULES[id].fam] }}>{RULES[id].n}</b><span className="block text-muted">Verset {w.n}</span></span>
+                      <span className="ar text-3xl" dir="rtl" lang="ar"><Arabic word={w.word} /></span>
+                    </div>
+                    <p className="leading-relaxed">{remark(c)}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button className="btn btn-secondary" onClick={() => take.play(Math.max(0, c.t - 0.8))}><Play className="w-4 h-4" />Réécouter</button>
+                      <button className="btn btn-ghost" onClick={() => onWord(`${w.n}.${w.i}`)}><BookOpen className="w-4 h-4" />Voir la règle</button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {kinds.length > 0 && (
+            <ul className="text-sm text-muted space-y-1">
+              {kinds.map(({ k, all }) => {
+                const bad = all.filter(c => !c.ok).length;
+                return <li key={k}>{RULES[KIND_RULES[k][0]].n} : {all.length} endroit{all.length > 1 ? 's' : ''} écouté{all.length > 1 ? 's' : ''}, {bad ? `${bad} à revoir` : 'rien à signaler'}</li>;
+              })}
+            </ul>
+          )}
+          <p className="text-sm text-muted">
+            {missed > 0 && `${missed} mot${missed > 1 ? 's' : ''} du passage ${missed > 1 ? "n'ont" : "n'a"} pas été reconnu${missed > 1 ? 's' : ''}. `}
+            {judged.length > 0 && 'Le coach peut se tromper : réécoutez avant de corriger. '}
+            {judged.some(c => c.kind === 'k') && "Il laisse passer beaucoup d'ikhfâ' mal faits, même quand il ne signale rien."}
+          </p>
+        </>
+      )}
+    </section>
+  );
+};
+
 /* ---------- Réciter ---------- */
 
 const Recite: React.FC<{
@@ -186,6 +292,7 @@ const Recite: React.FC<{
   const [current, setCurrent] = useState<CoachTake | null>(null);
   const [previous, setPrevious] = useState<CoachTake | null>(null);
   const report = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
 
   const take = useTake(r => {
     const f = passageFeedback(r), t: CoachTake = { t: Date.now(), kind: 'passage', passage: key, breath: f.breath, range: r.range };
@@ -263,7 +370,7 @@ const Recite: React.FC<{
       </div>
 
       {(pickedWord || focus) && (
-        <section className="surface p-5 space-y-5">
+        <section ref={card} className="surface p-5 space-y-5">
           {pickedWord && <p className="ar text-4xl text-center" dir="rtl" lang="ar"><Arabic word={pickedWord} /></p>}
           {pickedWord
             ? pickedWord.rules.length
@@ -297,9 +404,11 @@ const Recite: React.FC<{
               <p className="text-sm text-muted mt-2">Dernière fois sur ce passage : souffle {fr(previous.breath)} s, étendue {fr(previous.range)} demi-tons.</p>
             )}
           </section>
+          <WordCheck take={take} surahNumber={prefs.surah} verses={verses} auto={prefs.words} onEnable={() => setPrefs({ words: true })}
+            onWord={id => { setFocus(null); setPicked(id); setTimeout(() => card.current?.scrollIntoView({ block: 'center' }), 50); }} />
           <section>
             <h3 className="font-display text-xl">Votre tajwīd, à l'oreille</h3>
-            <p className="text-sm text-muted mt-1 mb-3">Le coach ne reconnaît pas les mots, il ne juge donc pas ces règles à votre place. Réécoutez-vous et notez chaque règle du passage.</p>
+            <p className="text-sm text-muted mt-1 mb-3">Pour toutes les règles du passage, votre oreille reste le meilleur juge. Réécoutez-vous et notez chaque règle du passage.</p>
             <ul className="surface divide-y divide-line">
               {rules.filter(r => r.id !== 'madd_2').map(r => (
                 <li key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
