@@ -6,11 +6,13 @@ import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Wor
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
 import { useWords } from '../coach/words/useWords';
-import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark, stopMadds } from '../coach/words/remarks';
+import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark, ruleFor, stopMadds } from '../coach/words/remarks';
 import type { Check as WordResult } from '../coach/words/align';
+import { Change, changeSince, dayTime, surahOf, takeWords } from '../coach/history';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
-import { CoachTake } from '../types/tajweed';
+import { CoachTake, TakeWords } from '../types/tajweed';
+import { FaultyWord, History, SinceLast } from './CoachHistory';
 
 const PREFS_KEY = 'tajweed_coach_prefs_v1';
 interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number; words: boolean }
@@ -19,7 +21,7 @@ const loadPrefs = (): Prefs => {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return DEFAULT_PREFS; }
 };
 
-type View = 'recite' | 'drills' | 'progress';
+type View = 'recite' | 'drills' | 'history' | 'progress';
 interface Props { onOpenChapter: (n: number) => void }
 
 export const VocalCoach: React.FC<Props> = ({ onOpenChapter }) => {
@@ -27,6 +29,9 @@ export const VocalCoach: React.FC<Props> = ({ onOpenChapter }) => {
   const [drill, setDrill] = useState<Drill | null>(null);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const [takes, setTakes] = useState<CoachTake[]>(() => loadUserStats().coachTakes ?? []);
+
+  const [opened, setOpened] = useState<number | null>(null);
+  const openHistory = (n: number) => { setOpened(n); setView('history'); window.scrollTo({ top: 0 }); };
 
   const setPrefs = (p: Partial<Prefs>) => setPrefsState(old => {
     const next = { ...old, ...p };
@@ -47,16 +52,18 @@ export const VocalCoach: React.FC<Props> = ({ onOpenChapter }) => {
         description="Récitez, voyez la ligne de votre voix, et repartez avec une seule priorité à travailler."
         aside={
           <div className="segmented">
-            {([['recite', 'Réciter'], ['drills', 'Exercices'], ['progress', 'Progrès']] as const).map(([id, label]) => (
-              <button key={id} aria-pressed={view === id} onClick={() => { setView(id); setDrill(null); }}>{label}</button>
+            {([['recite', 'Réciter'], ['drills', 'Exercices'], ['history', 'Historique'], ['progress', 'Progrès']] as const).map(([id, label]) => (
+              <button key={id} aria-pressed={view === id} onClick={() => { setView(id); setDrill(null); setOpened(null); }}>{label}</button>
             ))}
           </div>
         }
       />
-      {view === 'recite' && <Recite prefs={prefs} setPrefs={setPrefs} takes={takes} save={save} openDrill={openDrill} onOpenChapter={onOpenChapter} />}
+      {view === 'recite' && <Recite prefs={prefs} setPrefs={setPrefs} takes={takes} save={save} openDrill={openDrill} openHistory={openHistory} onOpenChapter={onOpenChapter} />}
       {view === 'drills' && (drill
         ? <DrillView key={drill.id} drill={drill} prefs={prefs} setPrefs={setPrefs} save={save} onBack={() => setDrill(null)} onOpenChapter={onOpenChapter} />
         : <DrillList openDrill={openDrill} />)}
+      {view === 'history' && <History takes={takes} opened={opened} setOpened={setOpened} openDrill={openDrill}
+        recite={(n, from, to) => { setPrefs({ surah: n, from, to }); setView('recite'); window.scrollTo({ top: 0 }); }} />}
       {view === 'progress' && <Progress takes={takes} openDrill={openDrill} />}
       <footer className="pt-5 border-t border-line text-xs text-muted leading-relaxed">
         Texte coranique : <a className="underline" href="https://tanzil.net">Tanzil Project</a>, édition uthmani. Repérage des règles :{' '}
@@ -182,14 +189,6 @@ const Sheikh: React.FC<{ s: number; from: number; to: number; stopWhen: boolean 
 
 type PassageVerse = { n: number; words: Word[] };
 
-/** Le mot fautif : seule la partie touchée par la règle garde sa couleur. */
-const FaultyWord: React.FC<{ word: Word; rule: string | null }> = ({ word, rule }) => {
-  const fam = rule ? RULES[rule].fam : null, marked = fam && word.parts.some(p => p.fam === fam);
-  return <>{word.parts.map((p, i) => (
-    <span key={i} style={marked ? (p.fam === fam ? { color: FAMILY_COLOR[fam] } : { opacity: 0.45 }) : undefined}>{p.t}</span>
-  ))}</>;
-};
-
 const HusaryVerse: React.FC<{ s: number; v: number }> = ({ s, v }) => {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false), [failed, setFailed] = useState(false);
@@ -212,8 +211,8 @@ const HusaryVerse: React.FC<{ s: number; v: number }> = ({ s, v }) => {
 /** Écoute mot à mot : les fautes sont montrées dans le verset, puis expliquées une par une. */
 const WordCheck: React.FC<{
   take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; onEnable: () => void;
-  onWord: (id: string) => void; openDrill: (id: string) => void;
-}> = ({ take, surahNumber, verses, auto, onEnable, onWord, openDrill }) => {
+  onWord: (id: string) => void; openDrill: (id: string) => void; onHeard: (w: TakeWords) => void; since: Change | null;
+}> = ({ take, surahNumber, verses, auto, onEnable, onWord, openDrill, onHeard, since }) => {
   const { state, listen, reset } = useWords();
   const list = useRef<HTMLDivElement>(null);
   const words = useMemo(() => verses.flatMap(v => v.words.map((w, i) => ({ n: v.n, i, word: w, end: i === v.words.length - 1 }))), [verses]);
@@ -227,16 +226,14 @@ const WordCheck: React.FC<{
   latest.current = start;
   useEffect(() => { if (take.result && auto) latest.current(); else reset(); }, [take.result, auto, reset]);
 
-  const ruleOf = (c: WordResult): string | null => {
-    const rules = KIND_RULES[c.kind];
-    if (!rules) return null;
-    const near = [words[c.word], words[c.word + 1]].flatMap(w => w?.word.rules ?? []);
-    return rules.find(r => words[c.word]?.word.rules.includes(r)) ?? rules.find(r => near.includes(r)) ?? rules[0];
-  };
+  const ruleOf = (c: WordResult) => ruleFor(c.kind, words[c.word]?.word, words[c.word + 1]?.word);
 
   const reading = state.step === 'done' ? state.reading : null;
   const known = reading && reading.coverage >= 0.25;
   const checks = reading?.checks ?? [];
+  const heard = useRef(onHeard);
+  heard.current = onHeard;
+  useEffect(() => { if (reading && known) heard.current(takeWords(reading, words.map(w => `${w.n}.${w.i}`))); }, [reading]);
   const faults = checks.filter(isFault), doubts = checks.filter(isDoubt);
   const kinds = KIND_ORDER.map(k => ({ k, all: checks.filter(c => c.kind === k && c.ok !== null) })).filter(x => x.all.length);
   const stops = stopMadds(checks);
@@ -301,6 +298,7 @@ const WordCheck: React.FC<{
             {faults.length ? `${faults.length} erreur${faults.length > 1 ? 's' : ''} à corriger`
               : kinds.length ? 'Aucune erreur entendue sur ces règles.' : "Aucune de ces règles n'a pu être vérifiée."}
           </p>
+          {since && <SinceLast surahNumber={surahNumber} change={since} />}
           <div className="surface p-4 text-center">
             <p className="ar text-[28px] sm:text-[36px] !leading-[2.3]" dir="rtl" lang="ar">
               {words.map((w, i) => {
@@ -356,20 +354,23 @@ const WordCheck: React.FC<{
 
 const Recite: React.FC<{
   prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void; takes: CoachTake[]; save: (t: CoachTake) => void;
-  openDrill: (id: string) => void; onOpenChapter: (n: number) => void;
-}> = ({ prefs, setPrefs, takes, save, openDrill, onOpenChapter }) => {
+  openDrill: (id: string) => void; openHistory: (n: number) => void; onOpenChapter: (n: number) => void;
+}> = ({ prefs, setPrefs, takes, save, openDrill, openHistory, onOpenChapter }) => {
   const s = surah(prefs.surah), key = `${prefs.surah}:${prefs.from}-${prefs.to}`;
   const [focus, setFocus] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [current, setCurrent] = useState<CoachTake | null>(null);
   const [previous, setPrevious] = useState<CoachTake | null>(null);
+  const latest = useRef<CoachTake | null>(null);
+  const update = (t: CoachTake) => { latest.current = t; setCurrent(t); save(t); };
+  const past = takes.filter(t => surahOf(t) === prefs.surah), last = past[past.length - 1];
   const report = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
 
   const take = useTake(r => {
     const f = passageFeedback(r), t: CoachTake = { t: Date.now(), kind: 'passage', passage: key, breath: f.breath, range: r.range };
     setPrevious([...takes].reverse().find(x => x.passage === key) ?? null);
-    setCurrent(t); save(t);
+    update(t);
     setTimeout(() => report.current?.scrollIntoView({ block: 'start' }), 50);
   });
   const { reset } = take;
@@ -406,6 +407,14 @@ const Recite: React.FC<{
         </label>
         <Sheikh s={prefs.surah} from={prefs.from} to={prefs.to} stopWhen={take.state === 'recording'} />
       </div>
+
+      {last && !take.result && (
+        <button className="well w-full p-4 flex items-center justify-between gap-3 text-left text-sm" onClick={() => openHistory(prefs.surah)}>
+          <span><b className="block text-[15px]">{past.length} récitation{past.length > 1 ? 's' : ''} de cette sourate</b>
+            <span className="text-muted">Dernière : {dayTime(last.t)}</span></span>
+          <span className="font-semibold text-lapis shrink-0">Historique</span>
+        </button>
+      )}
 
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5" role="group" aria-label="Suivre une règle dans le passage">
         {rules.map(r => (
@@ -477,6 +486,7 @@ const Recite: React.FC<{
             )}
           </section>
           <WordCheck openDrill={openDrill} take={take} surahNumber={prefs.surah} verses={verses} auto={prefs.words} onEnable={() => setPrefs({ words: true })}
+            onHeard={w => { if (latest.current) update({ ...latest.current, words: w }); }} since={current.words ? changeSince(takes, current) : null}
             onWord={id => { setFocus(null); setPicked(id); setTimeout(() => card.current?.scrollIntoView({ block: 'center' }), 50); }} />
           <section>
             <h3 className="font-display text-xl">Votre tajwīd, à l'oreille</h3>
@@ -487,7 +497,7 @@ const Recite: React.FC<{
                   <span><b style={{ color: FAMILY_COLOR[RULES[r.id].fam] }}>{RULES[r.id].n}</b>, {RULES[r.id].t}
                     <span className="block text-sm text-muted">Verset{r.verses.length > 1 ? 's' : ''} {r.verses.join(', ')}</span></span>
                   <SelfCheck label={RULES[r.id].n} value={current.self?.[r.id]}
-                    onChange={ok => { const t = { ...current, self: { ...current.self, [r.id]: ok } }; setCurrent(t); save(t); }} />
+                    onChange={ok => update({ ...current, self: { ...current.self, [r.id]: ok } })} />
                 </li>
               ))}
             </ul>

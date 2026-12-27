@@ -83,13 +83,15 @@ export const recordChapterScore = (chapterId: string, scorePercent: number): voi
   saveUserStats(stats);
 };
 
-const MAX_COACH_TAKES = 400;
+const MAX_COACH_TAKES = 1500;
 
 /** Ajoute la prise, ou la remplace si elle existe déjà (même date). */
 export const saveCoachTake = (take: CoachTake): CoachTake[] => {
   const stats = loadUserStats();
   const takes = [...(stats.coachTakes ?? []).filter(x => x.t !== take.t), take].slice(-MAX_COACH_TAKES);
   saveUserStats({ ...stats, coachTakes: takes });
+  // Demande au navigateur de ne pas effacer ces données de lui-même.
+  void navigator.storage?.persist?.().catch(() => undefined);
   return takes;
 };
 
