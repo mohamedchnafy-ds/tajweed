@@ -2,14 +2,15 @@
    Adapté de imam.py, HisnLabs Tajweed v2 (Apache-2.0). Voir remarks.ts pour ce qui est affirmé et ce qui reste à vérifier à l'oreille. */
 
 /** q : qalqala, g : ghunna, d : idghâm avec ghunna, l : idghâm sans ghunna, k : ikhfâ', b : iqlâb,
-    s : madd munfasil, t : madd muttasil, z : madd lâzim, n : madd naturel, h : chadda, i : izhâr, c : lettre, v : voyelle. */
-export type Kind = 'q' | 'g' | 'd' | 'l' | 'k' | 'b' | 's' | 't' | 'z' | 'n' | 'h' | 'i' | 'c' | 'v';
+    s : madd munfasil, t : madd muttasil, z : madd lâzim, n : madd naturel, h : chadda, i : izhâr, c : lettre, v : voyelle,
+    a : madd de l'arrêt, e : lettre lourde, f : râ' léger. */
+export type Kind = 'q' | 'g' | 'd' | 'l' | 'k' | 'b' | 's' | 't' | 'z' | 'n' | 'h' | 'i' | 'c' | 'v' | 'a' | 'e' | 'f';
 type Unit = [Kind, number, number, number];
 export type Form = [string, Unit[]];
 /** Enchaîné, arrêt après, départ dessus, mot seul. Voir scripts/build_word_refs.py. */
 export type WordForms = (Form | null)[];
 
-export interface Heard { text: string; probs: number[]; times: number[] }
+export interface Heard { text: string; probs: number[]; times: number[]; heavy: number[]; light: number[] }
 /** ok : null quand le modèle n'est pas assez sûr pour se prononcer. */
 export interface Check { word: number; kind: Kind; ok: boolean | null; fault?: 'absent' | 'short' | 'clear'; letter: string; t: number; ratio?: number; prob?: number; got?: string }
 export interface Reading { checks: Check[]; heardWords: number[]; coverage: number }
@@ -20,7 +21,7 @@ export const SHORT_MADD = 1.85;
 /** Un madd naturel nettement plus bref que les autres a perdu sa longueur. */
 const DROPPED = 0.7;
 const LONG = 'اۥۦ', HARAKAT = 'َُِ', MIN_NATURAL = 2;
-const STOP = 2, JOIN_VERSES = 1, REPEAT = 1, BACK = 4, LEAD_IN = 0.5, UNREAD = 0.6;
+const STOP = 2, JOIN_VERSES = 1, REPEAT = 1, BACK = 4, EXTRA = 0.5, UNREAD = 0.6;
 const NOT_CORE = new Set('اۥۦَُِںڇ۾ـٲؙ۪ۜ');
 
 /** Chemin le moins coûteux à travers les mots : arrêts, reprises quelques mots plus haut, versets enchaînés ou non. */
@@ -35,7 +36,10 @@ function path(words: WordForms[], verseEnd: boolean[], h: string) {
   const S = sym.length, from = new Int32Array(S * (N + 1)); // -1 : même place, un son en trop ; -2 : son lu ; -3 : son omis ; ≥ 0 : saut
   let prev = new Float32Array(S).fill(Infinity), cur = new Float32Array(S);
   const verseStart = verseEnd.map((_, w) => { while (w > 0 && !verseEnd[w - 1]) w--; return w; });
-  const isLead = (s: number) => s === base[2] || s === base[3];
+  // Avant le passage (basmala) ou après un arrêt (on continue au-delà du passage choisi), des sons en trop comptent peu.
+  const spare = new Uint8Array(S);
+  spare[base[2]] = spare[base[3]] = 1;
+  for (let n = 1; n < W * 4; n += 2) if (len[n] >= 0) spare[base[n] + len[n]] = 1;
 
   const relax = (v: Float32Array, j: number) => {
     const row = j * S;
@@ -66,7 +70,7 @@ function path(words: WordForms[], verseEnd: boolean[], h: string) {
   for (let j = 1; j <= N; j++) {
     const row = j * S, c = h[j - 1];
     for (let s = 0; s < S; s++) {
-      let v = prev[s] + (isLead(s) ? LEAD_IN : 1), how = -1;
+      let v = prev[s] + (spare[s] ? EXTRA : 1), how = -1;
       if (sym[s]) { const d = prev[s - 1] + (sym[s] === c ? 0 : 1); if (d <= v) { v = d; how = -2; } }
       cur[s] = v; from[row + s] = how;
     }
@@ -143,9 +147,18 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
     const hs = b[u.s], he = b[u.e], c = ref[u.s], golden = u.e - u.s;
     const near = h.slice(Math.max(0, hs - 1), he + 1);
     const extraNun = count(h.slice(Math.max(0, hs - 2), he), 'ن') > count(ref.slice(Math.max(0, u.s - 2), u.e), 'ن');
-    const ratio = 'stzn'.includes(u.kind) ? vowel(u) / unit : undefined;
+    // Un madd naturel est lui-même dans l'étalon : il en faut un de plus pour le juger.
+    const ratio = !'stzna'.includes(u.kind) ? undefined : u.kind === 'n' && natural.length <= MIN_NATURAL ? NaN : vowel(u) / unit;
     let fault: Check['fault'];
-    if (ratio !== undefined) { if (ratio < (u.kind === 'n' ? DROPPED : SHORT_MADD)) fault = 'short'; }
+    if (ratio !== undefined) { if (ratio < ('na'.includes(u.kind) ? DROPPED : SHORT_MADD)) fault = 'short'; }
+    else if (u.kind === 'e' || u.kind === 'f') {
+      // On ne doute que si le modèle entend nettement le contraire, et rien de ce qui était attendu.
+      if (h[hs] === c) {
+        let e = hs + 1; while (e < h.length && (h[e] === c || HARAKAT.includes(h[e]))) e++;
+        const heavy = Math.max(...heard.heavy.slice(hs, e)), light = Math.max(...heard.light.slice(hs, e));
+        if (u.kind === 'e' ? light >= 0.9 && heavy <= 0.1 : heavy >= 0.9 && light <= 0.1) fault = 'absent';
+      }
+    }
     else if (u.kind === 'h') { if (run(hs - 1, he + 1, c) === 1) fault = 'short'; }
     else if (u.kind === 'i') { if (!h.slice(hs, he + 1).includes('ن') && /[ں۾]/.test(near)) fault = 'absent'; }
     else if (u.kind === 'q') { if (!near.includes('ڇ')) fault = 'absent'; }

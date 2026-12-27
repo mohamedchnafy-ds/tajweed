@@ -11,7 +11,7 @@ export type Reply = { id: number } & (
   | { step: 'done'; reading: Reading }
   | { step: 'error'; network: boolean });
 
-const MODEL = `${import.meta.env.BASE_URL}models/tajweed-v2-int8.onnx`, MODEL_BYTES = 23173931;
+const MODEL = `${import.meta.env.BASE_URL}models/tajweed-v2-int8-tafkhim.onnx`, MODEL_BYTES = 23182361;
 const send = (r: Reply) => postMessage(r);
 ort.env.wasm.numThreads = 1; // plusieurs fils demandent des en-têtes que GitHub Pages n'envoie pas
 ort.env.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href };
@@ -35,8 +35,8 @@ async function load(onProgress: (p: number) => void) {
 
 const run = (s: ort.InferenceSession): Run => async (mel, frames) => {
   const out = await s.run({ mel: new ort.Tensor('float32', mel, [1, 80, frames]), riwaya: new ort.Tensor('int64', BigInt64Array.from([0n]), [1]) });
-  const l = out.logprobs, r = { data: Float32Array.from(l.data as Float32Array), steps: l.dims[1], size: l.dims[2] };
-  l.dispose();
+  const l = out.logprobs, r = { data: Float32Array.from(l.data as Float32Array), steps: l.dims[1], size: l.dims[2], weight: Float32Array.from(out.tafkhim.data as Float32Array) };
+  l.dispose(); out.tafkhim.dispose();
   return r;
 };
 
