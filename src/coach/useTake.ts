@@ -18,6 +18,7 @@ export function useTake(onResult: (r: Analysis) => void) {
   const samples = useRef<Float32Array | null>(null);
   const session = useRef<{ stop: (keep: boolean) => void } | null>(null);
   const job = useRef(0);
+  const until = useRef(Infinity);
   const cb = useRef(onResult);
   cb.current = onResult;
 
@@ -56,6 +57,7 @@ export function useTake(onResult: (r: Analysis) => void) {
       const a = new Audio(URL.createObjectURL(blob));
       a.onplay = () => setIsPlaying(true);
       a.onpause = a.onended = () => setIsPlaying(false);
+      a.ontimeupdate = () => { if (a.currentTime >= until.current) { until.current = Infinity; a.pause(); } };
       audio.current = a;
       if (r.voicedSec < 0.4 || !r.phrases.length) {
         setError("Je n'entends pas assez de voix. Rapprochez le téléphone et recommencez."); setState('idle'); return;
@@ -135,12 +137,13 @@ export function useTake(onResult: (r: Analysis) => void) {
     raf = requestAnimationFrame(loop);
   };
 
-  const play = (from?: number, rate = 1) => {
+  /** to : s'arrête là, pour réécouter un seul mot. */
+  const play = (from?: number, rate = 1, to = Infinity) => {
     const a = audio.current;
     if (!a) return;
     if (from === undefined && !a.paused) { a.pause(); return; }
     if (from !== undefined) a.currentTime = from; else if (a.ended) a.currentTime = 0;
-    a.playbackRate = rate;
+    a.playbackRate = rate; until.current = to;
     a.play().catch(() => setError('La lecture a été refusée. Touchez encore Écouter.'));
   };
 

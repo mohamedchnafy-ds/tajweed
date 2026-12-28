@@ -5,14 +5,14 @@ import { DRILLS, Drill, FAMILY_COLOR, PRIORITY, RULES } from '../coach/rules';
 import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Word } from '../coach/text';
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
-import { useWords } from '../coach/words/useWords';
-import { doubtName, isDoubt, isFault, isUnmeasured, KIND_ORDER, KIND_RULES, remark, ruleFor, stopMadds } from '../coach/words/remarks';
-import type { Check as WordResult } from '../coach/words/align';
-import { Change, changeSince, dayTime, surahOf, takeWords } from '../coach/history';
+import { useReading } from '../coach/words/useReading';
+import { changeSince, dayTime, surahOf } from '../coach/history';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
-import { CoachTake, TakeWords } from '../types/tajweed';
-import { FaultyWord, History, SinceLast } from './CoachHistory';
+import { CoachTake } from '../types/tajweed';
+import { History, SinceLast } from './CoachHistory';
+import { RuleCard } from './CoachParts';
+import { ReadingNotes, ResultBoard } from './ResultBoard';
 
 const PREFS_KEY = 'tajweed_coach_prefs_v1';
 interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number; words: boolean }
@@ -87,25 +87,6 @@ const Fragment: React.FC<{ drill: Drill; className?: string }> = ({ drill, class
   </p>
 );
 
-const RuleCard: React.FC<{ id: string; beginner: boolean; openDrill?: (id: string) => void; onOpenChapter: (n: number) => void }> = ({ id, beginner, openDrill, onOpenChapter }) => {
-  const r = RULES[id];
-  return (
-    <div className="space-y-2 text-[15px] leading-relaxed">
-      <h3 className="font-display text-xl" style={{ color: FAMILY_COLOR[r.fam] }}>
-        {r.n} <span className="font-ui-ar" lang="ar" dir="rtl">{r.ar}</span>
-        <span className="font-sans text-sm text-muted ml-2">{r.t}</span>
-      </h3>
-      {beginner && <p>{r.simple}</p>}
-      <p>{r.how}</p>
-      <p className="text-muted">À éviter : {r.err[0].toLowerCase() + r.err.slice(1)}</p>
-      <div className="flex flex-wrap gap-2 pt-1">
-        {r.d && openDrill && <button className="btn btn-primary" onClick={() => openDrill(r.d!)}>S'exercer</button>}
-        <button className="btn btn-secondary" onClick={() => onOpenChapter(r.ch)}><BookOpen className="w-4 h-4" />Chapitre {r.ch}</button>
-      </div>
-    </div>
-  );
-};
-
 const Stats: React.FC<{ stats: Stat[] }> = ({ stats }) => (
   <dl className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8">
     {stats.map(s => (
@@ -124,35 +105,37 @@ const SelfCheck: React.FC<{ value?: boolean; onChange: (v: boolean) => void; lab
   </div>
 );
 
-/** Panneau d'enregistrement. Avant la prise de récitation, il reste collé en bas pour laisser le texte visible. */
-const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string }> = ({ take, dock, beat, slowTail, startLabel }) => {
+/** Panneau d'enregistrement. En récitation (dock), il reste collé en bas ; le résultat, lui, s'affiche dans ResultBoard. */
+const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string; onAgain?: () => void }> = ({ take, dock, beat, slowTail, startLabel, onAgain }) => {
   const file = useRef<HTMLInputElement>(null);
   const { state, result, seconds } = take, recording = state === 'recording';
-  const stuck = dock && !result;
-  const light = 'btn border border-lapis-ink opacity-90 text-lapis-ink';
+  const bar = dock && result;
+  const light = `btn border border-lapis-ink opacity-90 text-lapis-ink ${bar ? 'btn-icon' : ''}`;
+  const hide = bar ? 'sr-only' : '';
   const clock = `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   const tail = () => (result!.phrases[result!.phrases.length - 1]?.b ?? result!.dur) - 1.3;
   return (
     <section
       aria-label="Enregistrement"
-      className={`bg-lapis text-lapis-ink rounded-card p-4 space-y-3 scroll-mt-20 ${stuck ? 'sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 shadow-2xl' : ''}`}
+      className={`bg-lapis text-lapis-ink rounded-card scroll-mt-20 ${bar ? 'p-2' : 'p-4 space-y-3'} ${dock ? 'sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 shadow-2xl' : ''}`}
     >
-      {(recording || result || !stuck) && <VoiceLine take={take} height={stuck ? 80 : 200} />}
-      <p className="text-center text-sm empty:hidden" aria-live="polite">
+      {!bar && (recording || !dock) && <VoiceLine take={take} height={dock ? 80 : 200} />}
+      <p className={`text-center text-sm ${bar ? 'hidden' : 'empty:hidden'}`} aria-live="polite">
         {recording ? clock
           : state === 'analysing' ? 'Analyse en cours…'
+          : bar ? ''
           : result ? 'Touchez la ligne pour réécouter un endroit précis. Les zones claires sont les sons tenus.'
-          : !stuck ? "La ligne de votre voix se dessinera ici, du grave en bas à l'aigu en haut." : ''}
+          : !dock ? "La ligne de votre voix se dessinera ici, du grave en bas à l'aigu en haut." : ''}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-2">
         {recording && beat && <span aria-hidden="true" className="w-3.5 h-3.5 rounded-full bg-current" style={{ opacity: seconds % beat < 0.14 ? 1 : 0.25 }} />}
-        <button className="btn h-12 px-6 bg-gilt text-white dark:text-paper" disabled={state === 'analysing'} onClick={recording ? take.stop : take.start}>
+        <button className={`btn h-11 bg-gilt text-white dark:text-paper ${bar ? 'px-4 mr-auto' : 'px-6'}`} disabled={state === 'analysing'} onClick={recording ? take.stop : () => { if (result) onAgain?.(); void take.start(); }}>
           {recording ? <Square className="w-4 h-4 fill-current" /> : result ? <RotateCcw className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           {recording ? 'Terminer' : result ? 'Recommencer' : startLabel}
         </button>
-        {result && <button className={light} onClick={() => take.play()}>{take.isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}{take.isPlaying ? 'Pause' : 'Écouter'}</button>}
-        {result && <button className={light} onClick={() => take.play(slowTail ? Math.max(0, tail()) : 0, 0.5)}><Snail className="w-4 h-4" />Au ralenti</button>}
-        {!recording && <button className={light} onClick={() => file.current?.click()}><Upload className="w-4 h-4" />Importer</button>}
+        {result && <button className={light} onClick={() => take.play()}>{take.isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}<span className={hide}>{take.isPlaying ? 'Pause' : 'Tout écouter'}</span></button>}
+        {result && <button className={light} onClick={() => take.play(slowTail ? Math.max(0, tail()) : 0, 0.5)}><Snail className="w-4 h-4" /><span className={hide}>Au ralenti</span></button>}
+        {!recording && <button className={light} onClick={() => file.current?.click()}><Upload className="w-4 h-4" /><span className={hide}>Importer</span></button>}
         <input ref={file} type="file" accept="audio/*,video/mp4,video/quicktime" className="hidden" aria-label="Importer un enregistrement"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) take.importFile(f); }} />
       </div>
@@ -185,171 +168,6 @@ const Sheikh: React.FC<{ s: number; from: number; to: number; stopWhen: boolean 
   );
 };
 
-/* ---------- Mot à mot ---------- */
-
-type PassageVerse = { n: number; words: Word[] };
-
-const HusaryVerse: React.FC<{ s: number; v: number }> = ({ s, v }) => {
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false), [failed, setFailed] = useState(false);
-  useEffect(() => () => audio.current?.pause(), []);
-  const toggle = () => {
-    if (playing) { audio.current?.pause(); return; }
-    const a = audio.current ?? new Audio(husaryUrl(s, v));
-    audio.current = a; a.currentTime = 0; setFailed(false);
-    a.onplay = () => setPlaying(true);
-    a.onpause = a.onended = () => setPlaying(false);
-    a.play().catch(() => { setPlaying(false); setFailed(true); });
-  };
-  return (
-    <button className="btn btn-secondary" onClick={toggle}>
-      {playing ? <Pause className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}{failed ? 'Écoute indisponible' : playing ? 'Pause' : `Al-Husary, verset ${v}`}
-    </button>
-  );
-};
-
-/** Écoute mot à mot : les fautes sont montrées dans le verset, puis expliquées une par une. */
-const WordCheck: React.FC<{
-  take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; onEnable: () => void;
-  onWord: (id: string) => void; openDrill: (id: string) => void; onHeard: (w: TakeWords) => void; since: Change | null;
-}> = ({ take, surahNumber, verses, auto, onEnable, onWord, openDrill, onHeard, since }) => {
-  const { state, listen, reset } = useWords();
-  const list = useRef<HTMLDivElement>(null);
-  const words = useMemo(() => verses.flatMap(v => v.words.map((w, i) => ({ n: v.n, i, word: w, end: i === v.words.length - 1 }))), [verses]);
-  const start = () => {
-    const samples = take.samples.current, result = take.result;
-    if (!samples || !result) return;
-    const first = surah(surahNumber).v.filter(v => v[0] < verses[0].n).reduce((n, v) => n + v[1].split(' ').length, 0);
-    listen({ samples, phrases: result.phrases, surah: surahNumber, first, verseEnd: words.map(w => w.end) });
-  };
-  const latest = useRef(start);
-  latest.current = start;
-  useEffect(() => { if (take.result && auto) latest.current(); else reset(); }, [take.result, auto, reset]);
-
-  const ruleOf = (c: WordResult) => ruleFor(c.kind, words[c.word]?.word, words[c.word + 1]?.word);
-
-  const reading = state.step === 'done' ? state.reading : null;
-  const known = reading && reading.coverage >= 0.25;
-  const checks = reading?.checks ?? [];
-  const heard = useRef(onHeard);
-  heard.current = onHeard;
-  useEffect(() => { if (reading && known) heard.current(takeWords(reading, words.map(w => `${w.n}.${w.i}`))); }, [reading]);
-  const faults = checks.filter(isFault), doubts = checks.filter(isDoubt);
-  const kinds = KIND_ORDER.map(k => ({ k, all: checks.filter(c => c.kind === k && c.ok !== null) })).filter(x => x.all.length);
-  const stops = stopMadds(checks);
-  const unmeasured = checks.filter(isUnmeasured).length;
-  const missed = reading ? words.length - reading.heardWords.length : 0;
-  const mark = (w: number) => (faults.some(c => c.word === w) ? 'fault' : doubts.some(c => c.word === w) ? 'doubt' : null);
-  const show = (w: number) => {
-    const el = list.current?.querySelector<HTMLElement>(`[data-word="${w}"]`);
-    el?.closest('details')?.setAttribute('open', '');
-    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  };
-
-  const item = (c: WordResult, i: number) => {
-    const w = words[c.word], id = ruleOf(c), { heard, fix } = remark(c), sure = isFault(c), drill = id && RULES[id].d;
-    return (
-      <li key={i} data-word={c.word} className="p-4 space-y-3">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="font-semibold" style={id ? { color: FAMILY_COLOR[RULES[id].fam] } : undefined}>{id ? RULES[id].n : doubtName(c)}</h4>
-            <p className="text-sm text-muted">Verset {w.n}, mot {w.i + 1}</p>
-          </div>
-          <span className="ar text-4xl !leading-[1.6]" dir="rtl" lang="ar"><FaultyWord word={w.word} rule={id} /></span>
-        </div>
-        <p className="leading-relaxed"><b>{sure ? 'Entendu' : 'À vérifier'} :</b> {heard}</p>
-        <p className="leading-relaxed"><b>À faire :</b> {fix}</p>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-secondary" onClick={() => take.play(Math.max(0, c.t - 0.8))}><Play className="w-4 h-4" />M'écouter ici</button>
-          <HusaryVerse s={surahNumber} v={w.n} />
-          {drill && <button className="btn btn-primary" onClick={() => openDrill(drill)}>S'exercer</button>}
-          {id && <button className="btn btn-ghost" onClick={() => onWord(`${w.n}.${w.i}`)}><BookOpen className="w-4 h-4" />Voir la règle</button>}
-        </div>
-      </li>
-    );
-  };
-
-  return (
-    <section className="space-y-4">
-      <div>
-        <h3 className="font-display text-xl">Votre tajwīd, mot à mot</h3>
-        <p className="text-sm text-muted mt-1">Le coach écoute les madds, la ghunna, la qalqala et les règles du noûn. Il vous montre où reprendre et comment.</p>
-      </div>
-      <div aria-live="polite" className="empty:hidden">
-        {state.step === 'load' && <p className="well p-4 text-sm tabular-nums">Préparation de l'écoute… {Math.round(state.progress * 100)} %</p>}
-        {state.step === 'listen' && <p className="well p-4 text-sm tabular-nums">J'écoute votre récitation… {Math.round(state.progress * 100)} %</p>}
-        {state.step === 'error' && (
-          <div className="well p-4 text-sm space-y-3">
-            <p>{state.network ? "L'écoute mot à mot n'a pas pu se charger. Vérifiez votre connexion." : "L'écoute de cette prise a échoué."}</p>
-            <button className="btn btn-secondary" onClick={start}><RotateCcw className="w-4 h-4" />Réessayer</button>
-          </div>
-        )}
-        {reading && !known && <p className="well p-4 text-sm">Je n'ai pas reconnu ce passage. Vérifiez la sourate et les versets choisis, puis récitez plus près du téléphone.</p>}
-      </div>
-      {state.step === 'idle' && (
-        <div className="surface p-5 space-y-3">
-          <p>Au premier usage, votre téléphone télécharge environ 40 Mo ; mieux vaut être en Wi-Fi. Votre voix, elle, reste sur l'appareil.</p>
-          <button className="btn btn-primary" onClick={() => { if (auto) start(); else onEnable(); }}><Ear className="w-4 h-4" />Vérifier mot à mot</button>
-        </div>
-      )}
-      {known && (
-        <div ref={list} className="space-y-4">
-          <p className="font-display text-2xl">
-            {faults.length ? `${faults.length} erreur${faults.length > 1 ? 's' : ''} à corriger`
-              : kinds.length ? 'Aucune erreur entendue sur ces règles.' : "Aucune de ces règles n'a pu être vérifiée."}
-          </p>
-          {since && <SinceLast surahNumber={surahNumber} change={since} />}
-          <div className="surface p-4 text-center">
-            <p className="ar text-[28px] sm:text-[36px] !leading-[2.3]" dir="rtl" lang="ar">
-              {words.map((w, i) => {
-                const m = mark(i), text = w.word.parts.map(p => p.t).join('');
-                return (
-                  <React.Fragment key={i}>
-                    {m
-                      ? <button className={`rounded-lg px-1 ${m === 'fault' ? 'word-fault' : 'word-doubt'}`} aria-label={`${text}, ${m === 'fault' ? 'erreur' : 'à vérifier'}, verset ${w.n}`} onClick={() => show(i)}>{text}</button>
-                      : text}{' '}
-                    {w.end && <span className="text-[0.62em] text-gilt">﴿{arabicNumber(w.n)}﴾ </span>}
-                  </React.Fragment>
-                );
-              })}
-            </p>
-            {(faults.length > 0 || doubts.length > 0) && (
-              <p className="text-sm text-muted mt-2">
-                {faults.length > 0 && <><span className="word-fault rounded px-1.5">Erreur</span>{' '}</>}
-                {doubts.length > 0 && <><span className="word-doubt rounded px-1.5">À vérifier</span>{' '}</>}
-                Touchez un mot pour voir comment le corriger.
-              </p>
-            )}
-          </div>
-          {faults.length > 0 && <ul className="surface divide-y divide-line">{faults.map(item)}</ul>}
-          {doubts.length > 0 && (
-            <details className="surface">
-              <summary className="p-4 cursor-pointer font-semibold">À vérifier à l'oreille ({doubts.length})
-                <span className="block text-sm text-muted font-normal">Lettres, emphase, voyelles, chaddas, izhâr et arrêts : le coach n'en est pas sûr.</span></summary>
-              <ul className="divide-y divide-line border-t border-line">{doubts.map(item)}</ul>
-            </details>
-          )}
-          {kinds.length > 0 && (
-            <ul className="text-sm text-muted space-y-1">
-              {kinds.map(({ k, all }) => {
-                const bad = all.filter(isFault).length;
-                return <li key={k}>{RULES[KIND_RULES[k]![0]].n} : {all.length} endroit{all.length > 1 ? 's' : ''} écouté{all.length > 1 ? 's' : ''}, {bad ? `${bad} à revoir` : 'rien à signaler'}</li>;
-              })}
-            </ul>
-          )}
-          <p className="text-sm text-muted">
-            {stops.length > 1 && `Vos madds de l'arrêt durent à peu près ${stops.join(', ')} temps, dans l'ordre du passage${new Set(stops).size > 1 ? ' : choisissez une longueur et gardez-la' : ''}. `}
-            {unmeasured > 0 && `${unmeasured} madd${unmeasured > 1 ? 's' : ''} allongé${unmeasured > 1 ? 's' : ''} n'${unmeasured > 1 ? 'ont' : 'a'} pas pu être mesuré${unmeasured > 1 ? 's' : ''} : récitez un verset de plus, le coach a besoin de vos madds naturels pour connaître votre rythme. `}
-            {missed > 0 && `${missed} mot${missed > 1 ? 's' : ''} du passage ${missed > 1 ? "n'ont" : "n'a"} pas été reconnu${missed > 1 ? 's' : ''}. `}
-            {kinds.length > 0 && 'Le coach peut se tromper : réécoutez avant de corriger. '}
-            {kinds.some(x => x.k === 'k') && "Il laisse passer beaucoup d'ikhfâ' mal faits. "}
-          </p>
-        </div>
-      )}
-    </section>
-  );
-};
-
 /* ---------- Réciter ---------- */
 
 const Recite: React.FC<{
@@ -364,8 +182,8 @@ const Recite: React.FC<{
   const latest = useRef<CoachTake | null>(null);
   const update = (t: CoachTake) => { latest.current = t; setCurrent(t); save(t); };
   const past = takes.filter(t => surahOf(t) === prefs.surah), last = past[past.length - 1];
+  const text = useRef<HTMLDivElement>(null);
   const report = useRef<HTMLDivElement>(null);
-  const card = useRef<HTMLElement>(null);
 
   const take = useTake(r => {
     const f = passageFeedback(r), t: CoachTake = { t: Date.now(), kind: 'passage', passage: key, breath: f.breath, range: r.range };
@@ -383,6 +201,12 @@ const Recite: React.FC<{
     return PRIORITY.filter(r => m.has(r) && RULES[r].fam !== 'mut').map(r => ({ id: r, verses: [...m.get(r)!] }));
   }, [verses]);
   const pickedWord = picked ? verses.find(v => v.n === +picked.split('.')[0])?.words[+picked.split('.')[1]] : null;
+  const ear = useReading({
+    take, surahNumber: prefs.surah, verses, auto: prefs.words,
+    onHeard: w => { if (latest.current) update({ ...latest.current, words: w }); },
+  });
+  const change = current?.words ? changeSince(takes, current) : null;
+  const again = () => { setTimeout(() => text.current?.scrollIntoView({ block: 'start' }), 50); };
   const feedback = take.result ? passageFeedback(take.result) : null, warning = take.result && soundWarning(take.result);
   const pick = (id: string) => { setFocus(null); setPicked(picked === id ? null : id); };
   const select = 'h-11 rounded-xl border border-line bg-card px-3 text-base text-ink';
@@ -416,6 +240,7 @@ const Recite: React.FC<{
         </button>
       )}
 
+      {!take.result && <>
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5" role="group" aria-label="Suivre une règle dans le passage">
         {rules.map(r => (
           <button key={r.id} className="btn btn-secondary shrink-0" aria-pressed={focus === r.id}
@@ -426,7 +251,7 @@ const Recite: React.FC<{
         ))}
       </div>
 
-      <div className="text-center">
+      <div ref={text} className="text-center scroll-mt-20">
         {prefs.surah !== 1 && prefs.from === 1 && <p className="ar text-2xl text-muted" dir="rtl" lang="ar">{BASMALA}</p>}
         <div className="ar text-[30px] sm:text-[40px] !leading-[2.2]" dir="rtl" lang="ar">
           {verses.map(v => (
@@ -451,7 +276,7 @@ const Recite: React.FC<{
       </div>
 
       {(pickedWord || focus) && (
-        <section ref={card} className="surface p-5 space-y-5">
+        <section className="surface p-5 space-y-5">
           {pickedWord && <p className="ar text-4xl text-center" dir="rtl" lang="ar"><Arabic word={pickedWord} /></p>}
           {pickedWord
             ? pickedWord.rules.length
@@ -465,9 +290,12 @@ const Recite: React.FC<{
         </section>
       )}
       {!pickedWord && !focus && <p className="text-sm text-muted text-center">Touchez un mot pour voir ses règles.</p>}
+      </>}
 
-      <div ref={report} className="scroll-mt-20" />
-      <Recorder take={take} dock startLabel="Réciter" />
+      <div ref={report} className="scroll-mt-16" />
+      {take.result && <ResultBoard take={take} result={take.result} ear={ear} surahNumber={prefs.surah} change={change} auto={prefs.words} beginner={prefs.beginner}
+        onEnable={() => setPrefs({ words: true })} openDrill={openDrill} onOpenChapter={onOpenChapter} />}
+      <Recorder take={take} dock startLabel="Réciter" onAgain={again} />
 
       {feedback && current && (
         <div className="space-y-6">
@@ -485,9 +313,8 @@ const Recite: React.FC<{
               <p className="text-sm text-muted mt-2">Dernière fois sur ce passage : souffle {fr(previous.breath)} s, étendue {fr(previous.range)} demi-tons.</p>
             )}
           </section>
-          <WordCheck openDrill={openDrill} take={take} surahNumber={prefs.surah} verses={verses} auto={prefs.words} onEnable={() => setPrefs({ words: true })}
-            onHeard={w => { if (latest.current) update({ ...latest.current, words: w }); }} since={current.words ? changeSince(takes, current) : null}
-            onWord={id => { setFocus(null); setPicked(id); setTimeout(() => card.current?.scrollIntoView({ block: 'center' }), 50); }} />
+          {change && <SinceLast surahNumber={prefs.surah} change={change} />}
+          {ear.known && <ReadingNotes ear={ear} />}
           <section>
             <h3 className="font-display text-xl">Votre tajwīd, à l'oreille</h3>
             <p className="text-sm text-muted mt-1 mb-3">Pour toutes les règles du passage, votre oreille reste le meilleur juge. Réécoutez-vous et notez chaque règle du passage.</p>
