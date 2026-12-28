@@ -108,7 +108,7 @@ const SelfCheck: React.FC<{ value?: boolean; onChange: (v: boolean) => void; lab
 );
 
 /** Panneau d'enregistrement. En récitation (dock), il reste collé en bas ; le résultat, lui, s'affiche dans ResultBoard. */
-const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string; onAgain?: () => void; children?: React.ReactNode }> = ({ take, dock, beat, slowTail, startLabel, onAgain, children }) => {
+const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string; onAgain?: () => void; children?: React.ReactNode; option?: React.ReactNode }> = ({ take, dock, beat, slowTail, startLabel, onAgain, children, option }) => {
   const file = useRef<HTMLInputElement>(null);
   const { state, result, seconds } = take, recording = state === 'recording';
   const bar = dock && result;
@@ -122,6 +122,7 @@ const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?:
       className={`bg-lapis text-lapis-ink rounded-card scroll-mt-20 ${bar ? 'p-2' : 'p-4 space-y-3'} ${dock ? 'sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 shadow-2xl' : ''}`}
     >
       {recording && children}
+      {!recording && !bar && option}
       {!bar && (recording || !dock) && <VoiceLine take={take} height={dock ? (children ? 48 : 80) : 200} />}
       <p className={`text-center text-sm ${bar ? 'hidden' : 'empty:hidden'}`} aria-live="polite">
         {recording ? clock
@@ -237,6 +238,12 @@ const Recite: React.FC<{
     const r = nowId && text.current?.querySelector(`[data-id="${nowId}"]`)?.getBoundingClientRect();
     if (r && (r.top < 90 || r.bottom > window.innerHeight - 300)) window.scrollBy({ top: r.top - window.innerHeight * 0.3, behavior: 'smooth' });
   }, [nowId]);
+  const liveOption = (
+    <label className="flex items-center justify-center gap-2.5 min-h-[28px] text-[15px] cursor-pointer">
+      <input type="checkbox" className="w-5 h-5 shrink-0" checked={direct} onChange={e => setPrefs(e.target.checked ? { words: true, live: true } : { live: false })} />
+      <span>Montrer mes erreurs pendant que je récite{!prefs.words && <span className="opacity-80"> (40 Mo la première fois)</span>}</span>
+    </label>
+  );
   const change = current?.words ? changeSince(takes, current) : null;
   const again = () => { setTimeout(() => text.current?.scrollIntoView({ block: 'start' }), 50); };
   const feedback = take.result ? passageFeedback(take.result) : null, warning = take.result && soundWarning(take.result);
@@ -273,12 +280,6 @@ const Recite: React.FC<{
       )}
 
       {!take.result && <>
-      {!recording && (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="w-5 h-5" checked={direct} onChange={e => setPrefs(e.target.checked ? { words: true, live: true } : { live: false })} />
-          <span>Montrer mes erreurs pendant que je récite{!prefs.words && <span className="text-muted"> (40 Mo à télécharger la première fois)</span>}</span>
-        </label>
-      )}
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5" role="group" aria-label="Suivre une règle dans le passage">
         {rules.map(r => (
           <button key={r.id} className="btn btn-secondary shrink-0" aria-pressed={focus === r.id}
@@ -334,7 +335,8 @@ const Recite: React.FC<{
       <div ref={report} className="scroll-mt-16" />
       {take.result && <ResultBoard take={take} result={take.result} ear={ear} surahNumber={prefs.surah} change={change} auto={prefs.words} beginner={prefs.beginner}
         onEnable={() => setPrefs({ words: true })} openDrill={openDrill} onOpenChapter={onOpenChapter} />}
-      <Recorder take={take} dock startLabel="Réciter" onAgain={again}>{direct && <LiveNote ear={ear} />}</Recorder>
+      <Recorder take={take} dock startLabel="Réciter" onAgain={again} option={liveOption}>{direct && <LiveNote ear={ear} />}</Recorder>
+      {take.result && liveOption}
 
       {feedback && current && (
         <div className="space-y-6">
