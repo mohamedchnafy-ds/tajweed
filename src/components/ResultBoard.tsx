@@ -46,6 +46,8 @@ export const ResultBoard: React.FC<{
   const [word, setWord] = useState<number | null>(null); // un mot sans erreur, touché dans le verset
   const [view, setView] = useState<Span | null>(null);
   const [rule, setRule] = useState(false);
+  // Verset, voix, conseil et boutons tiennent ensemble ; un long passage défile dans son propre cadre, jusqu'au mot choisi.
+  const chart = window.innerHeight < 720 ? 146 : 200;
   const text = useRef<HTMLDivElement>(null);
   const spoken = useSpokenWord(take, ear);
 
@@ -125,7 +127,7 @@ export const ResultBoard: React.FC<{
         {change && change.fixed.length > 0 && <span className="ml-auto text-[13px] font-semibold text-good shrink-0">{change.fixed.length} corrigée{change.fixed.length > 1 ? 's' : ''}</span>}
       </div>
 
-      <div ref={text} className="relative overflow-y-auto max-h-[26svh] min-h-[84px] px-3 pb-2 text-center">
+      <div ref={text} className="relative overflow-y-auto px-3 pb-2 text-center" style={{ maxHeight: `clamp(118px, calc(100svh - ${chart + 400}px), 40svh)` }}>
         <p className={`ar ${size} !leading-[1.75]`} dir="rtl" lang="ar">
           {words.map((w, i) => {
             const color = colors.get(i), on = current?.word === i || word === i;
@@ -143,7 +145,7 @@ export const ResultBoard: React.FC<{
       </div>
 
       <div className="px-3 pt-1 border-t border-line">
-        <VoiceChart take={take} result={result} pins={pins} words={chartWords} beats={beats} height={window.innerHeight < 720 ? 146 : 200}
+        <VoiceChart take={take} result={result} pins={pins} words={chartWords} beats={beats} height={chart}
           active={active === null ? null : order.findIndex(o => o.i === active)} onPin={k => choose(order[k].i)} focus={focus} view={view} setView={setView} />
         <div className="flex items-center gap-2 min-h-[40px]">
           <dl className="flex-1 flex flex-wrap gap-x-3 text-xs leading-tight">
