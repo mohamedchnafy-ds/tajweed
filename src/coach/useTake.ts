@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyse, pitch, Analysis, SR } from './dsp';
+import { tapMic } from './tap';
 
 export type TakeState = 'idle' | 'recording' | 'analysing' | 'done';
 const MAX_RECORD_SEC = 180;
@@ -18,6 +19,8 @@ export function useTake(onResult: (r: Analysis) => void) {
   const samples = useRef<Float32Array | null>(null);
   const session = useRef<{ stop: (keep: boolean) => void } | null>(null);
   const job = useRef(0);
+  /** Appelé au début d'une prise au micro ; rend la fonction qui recevra le son à 16 kHz au fil de la voix. */
+  const listener = useRef<(() => (x: Float32Array) => void) | null>(null);
   const until = useRef(Infinity);
   const cb = useRef(onResult);
   cb.current = onResult;
@@ -96,7 +99,9 @@ export function useTake(onResult: (r: Analysis) => void) {
 
     const an = ac.createAnalyser();
     an.fftSize = 4096;
-    ac.createMediaStreamSource(stream).connect(an);
+    const mic = ac.createMediaStreamSource(stream);
+    mic.connect(an);
+    if (listener.current) void tapMic(ac, mic, listener.current());
     const rec = new MediaRecorder(stream), chunks: Blob[] = [];
     let keep = true, raf = 0, next = 0;
     const t0 = performance.now(), raw = new Float32Array(4096), y = new Float32Array(700), q = ac.sampleRate / 8000;
@@ -148,7 +153,7 @@ export function useTake(onResult: (r: Analysis) => void) {
   };
 
   return {
-    state, result, error, seconds, isPlaying, live, audio, samples, start, reset, play,
+    state, result, error, seconds, isPlaying, live, audio, samples, listener, start, reset, play,
     stop: () => session.current?.stop(true),
     importFile: (f: File) => { reset(); void load(f); },
   };
