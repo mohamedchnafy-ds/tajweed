@@ -5,7 +5,9 @@ import { DRILLS, Drill, FAMILY_COLOR, PRIORITY, RULES } from '../coach/rules';
 import { arabicNumber, BASMALA, fragment, husaryUrl, surah, SURAHS, toWords, Word } from '../coach/text';
 import { drillFeedback, Feedback, fr, passageFeedback, soundWarning, Stat } from '../coach/feedback';
 import { Take, useTake } from '../coach/useTake';
-import { useReading } from '../coach/words/useReading';
+import type { Check as WordCheck } from '../coach/words/align';
+import { remark } from '../coach/words/remarks';
+import { Ear as EarState, useReading } from '../coach/words/useReading';
 import { changeSince, dayTime, surahOf } from '../coach/history';
 import { VoiceLine } from '../coach/VoiceLine';
 import { loadUserStats, saveCoachTake } from '../services/storageService';
@@ -15,8 +17,8 @@ import { RuleCard } from './CoachParts';
 import { ReadingNotes, ResultBoard } from './ResultBoard';
 
 const PREFS_KEY = 'tajweed_coach_prefs_v1';
-interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number; words: boolean }
-const DEFAULT_PREFS: Prefs = { surah: 1, from: 1, to: 7, beginner: true, beat: 0.45, words: false };
+interface Prefs { surah: number; from: number; to: number; beginner: boolean; beat: number; words: boolean; live: boolean }
+const DEFAULT_PREFS: Prefs = { surah: 1, from: 1, to: 7, beginner: true, beat: 0.45, words: false, live: true };
 const loadPrefs = (): Prefs => {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return DEFAULT_PREFS; }
 };
@@ -106,7 +108,7 @@ const SelfCheck: React.FC<{ value?: boolean; onChange: (v: boolean) => void; lab
 );
 
 /** Panneau d'enregistrement. En récitation (dock), il reste collé en bas ; le résultat, lui, s'affiche dans ResultBoard. */
-const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string; onAgain?: () => void }> = ({ take, dock, beat, slowTail, startLabel, onAgain }) => {
+const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?: boolean; startLabel: string; onAgain?: () => void; children?: React.ReactNode }> = ({ take, dock, beat, slowTail, startLabel, onAgain, children }) => {
   const file = useRef<HTMLInputElement>(null);
   const { state, result, seconds } = take, recording = state === 'recording';
   const bar = dock && result;
@@ -119,7 +121,8 @@ const Recorder: React.FC<{ take: Take; dock?: boolean; beat?: number; slowTail?:
       aria-label="Enregistrement"
       className={`bg-lapis text-lapis-ink rounded-card scroll-mt-20 ${bar ? 'p-2' : 'p-4 space-y-3'} ${dock ? 'sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 shadow-2xl' : ''}`}
     >
-      {!bar && (recording || !dock) && <VoiceLine take={take} height={dock ? 80 : 200} />}
+      {recording && children}
+      {!bar && (recording || !dock) && <VoiceLine take={take} height={dock ? (children ? 48 : 80) : 200} />}
       <p className={`text-center text-sm ${bar ? 'hidden' : 'empty:hidden'}`} aria-live="polite">
         {recording ? clock
           : state === 'analysing' ? 'Analyse en cours…'
@@ -170,6 +173,26 @@ const Sheikh: React.FC<{ s: number; from: number; to: number; stopWhen: boolean 
 
 /* ---------- Réciter ---------- */
 
+const missedStyle = (rule: string | null): React.CSSProperties => {
+  const color = rule ? FAMILY_COLOR[RULES[rule].fam] : 'var(--gold)';
+  return { background: `color-mix(in srgb, ${color} 24%, transparent)`, boxShadow: `inset 0 -4px 0 ${color}` };
+};
+
+/** Pendant la prise : la dernière erreur entendue, en une ligne. */
+const LiveNote: React.FC<{ ear: EarState }> = ({ ear: { live, words, ruleOf } }) => {
+  if (!live) return null;
+  if (live.step !== 'live') return <p className="text-center text-sm">{live.progress < 1 ? `Je prépare l'écoute, ${Math.round(live.progress * 100)} %. Vous pouvez réciter.` : 'Je vous écoute.'}</p>;
+  const { faults } = live.reading, c = faults.reduce<(typeof faults)[number] | null>((a, b) => (!a || b.t >= a.t ? b : a), null);
+  if (!c) return <p className="text-center text-sm">Je vous écoute.</p>;
+  const rule = ruleOf(c);
+  return (
+    <div className="rounded-xl bg-card text-ink p-3 flex items-center gap-3">
+      <p className="ar text-2xl shrink-0 rounded-lg px-1" dir="rtl" lang="ar" style={missedStyle(rule)}><Arabic word={words[c.word].word} /></p>
+      <p className="text-sm leading-snug"><b>{rule && RULES[rule].n}</b> <span className="text-muted">{faults.length > 1 ? `(${faults.length} erreurs)` : ''}</span><br />{remark(c).heard}</p>
+    </div>
+  );
+};
+
 const Recite: React.FC<{
   prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void; takes: CoachTake[]; save: (t: CoachTake) => void;
   openDrill: (id: string) => void; openHistory: (n: number) => void; onOpenChapter: (n: number) => void;
@@ -201,10 +224,19 @@ const Recite: React.FC<{
     return PRIORITY.filter(r => m.has(r) && RULES[r].fam !== 'mut').map(r => ({ id: r, verses: [...m.get(r)!] }));
   }, [verses]);
   const pickedWord = picked ? verses.find(v => v.n === +picked.split('.')[0])?.words[+picked.split('.')[1]] : null;
+  const direct = prefs.words && prefs.live;
   const ear = useReading({
-    take, surahNumber: prefs.surah, verses, auto: prefs.words,
+    take, surahNumber: prefs.surah, verses, auto: prefs.words, direct,
     onHeard: w => { if (latest.current) update({ ...latest.current, words: w }); },
   });
+  // Pendant la récitation : les mots manqués, en couleur, et le mot en cours, gardé à l'écran.
+  const recording = take.state === 'recording', heard = ear.live?.step === 'live' ? ear.live.reading : null;
+  const missed = new Map<string, WordCheck>((heard?.faults ?? []).map(c => { const w = ear.words[c.word]; return [`${w.n}.${w.i}`, c] as const; }));
+  const now = heard && ear.words[heard.at], nowId = now ? `${now.n}.${now.i}` : null;
+  useEffect(() => {
+    const r = nowId && text.current?.querySelector(`[data-id="${nowId}"]`)?.getBoundingClientRect();
+    if (r && (r.top < 90 || r.bottom > window.innerHeight - 300)) window.scrollBy({ top: r.top - window.innerHeight * 0.3, behavior: 'smooth' });
+  }, [nowId]);
   const change = current?.words ? changeSince(takes, current) : null;
   const again = () => { setTimeout(() => text.current?.scrollIntoView({ block: 'start' }), 50); };
   const feedback = take.result ? passageFeedback(take.result) : null, warning = take.result && soundWarning(take.result);
@@ -241,6 +273,12 @@ const Recite: React.FC<{
       )}
 
       {!take.result && <>
+      {!recording && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="w-5 h-5" checked={direct} onChange={e => setPrefs(e.target.checked ? { words: true, live: true } : { live: false })} />
+          <span>Montrer mes erreurs pendant que je récite{!prefs.words && <span className="text-muted"> (40 Mo à télécharger la première fois)</span>}</span>
+        </label>
+      )}
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5" role="group" aria-label="Suivre une règle dans le passage">
         {rules.map(r => (
           <button key={r.id} className="btn btn-secondary shrink-0" aria-pressed={focus === r.id}
@@ -260,8 +298,9 @@ const Recite: React.FC<{
                 const id = `${v.n}.${i}`;
                 return (
                   <React.Fragment key={id}>
-                    <span role="button" tabIndex={0} aria-pressed={picked === id}
-                      className={`cursor-pointer rounded-lg px-0.5 transition-opacity ${picked === id ? 'bg-lapis-bg' : ''} ${focus && !w.rules.includes(focus) ? 'opacity-30' : ''}`}
+                    <span role="button" tabIndex={0} aria-pressed={picked === id} data-id={id}
+                      style={missed.has(id) ? missedStyle(ear.ruleOf(missed.get(id)!)) : undefined}
+                      className={`cursor-pointer rounded-lg px-0.5 transition-opacity ${picked === id || nowId === id ? 'bg-lapis-bg' : ''} ${focus && !w.rules.includes(focus) ? 'opacity-30' : ''}`}
                       onClick={() => pick(id)}
                       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(id); } }}>
                       <Arabic word={w} />
@@ -289,13 +328,13 @@ const Recite: React.FC<{
           </label>
         </section>
       )}
-      {!pickedWord && !focus && <p className="text-sm text-muted text-center">Touchez un mot pour voir ses règles.</p>}
+      {!pickedWord && !focus && !recording && <p className="text-sm text-muted text-center">Touchez un mot pour voir ses règles.</p>}
       </>}
 
       <div ref={report} className="scroll-mt-16" />
       {take.result && <ResultBoard take={take} result={take.result} ear={ear} surahNumber={prefs.surah} change={change} auto={prefs.words} beginner={prefs.beginner}
         onEnable={() => setPrefs({ words: true })} openDrill={openDrill} onOpenChapter={onOpenChapter} />}
-      <Recorder take={take} dock startLabel="Réciter" onAgain={again} />
+      <Recorder take={take} dock startLabel="Réciter" onAgain={again}>{direct && <LiveNote ear={ear} />}</Recorder>
 
       {feedback && current && (
         <div className="space-y-6">

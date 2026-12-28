@@ -12,17 +12,23 @@ export interface PassageVerse { n: number; words: Word[] }
 export interface PassageWord { n: number; i: number; word: Word; end: boolean }
 
 /** L'écoute mot à mot d'une prise, prête à afficher. */
-export function useReading({ take, surahNumber, verses, auto, onHeard }: {
-  take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; onHeard: (w: TakeWords) => void;
+export function useReading({ take, surahNumber, verses, auto, direct, onHeard }: {
+  take: Take; surahNumber: number; verses: PassageVerse[]; auto: boolean; direct: boolean; onHeard: (w: TakeWords) => void;
 }) {
-  const { state, listen, reset } = useWords();
+  const { state, listen, reset, live, open, close } = useWords();
   const words = useMemo<PassageWord[]>(() => verses.flatMap(v => v.words.map((w, i) => ({ n: v.n, i, word: w, end: i === v.words.length - 1 }))), [verses]);
+  const passage = () => ({
+    surah: surahNumber, verseEnd: words.map(w => w.end),
+    first: surah(surahNumber).v.filter(v => v[0] < verses[0].n).reduce((n, v) => n + v[1].split(' ').length, 0),
+  });
   const start = () => {
     const samples = take.samples.current, result = take.result;
-    if (!samples || !result) return;
-    const first = surah(surahNumber).v.filter(v => v[0] < verses[0].n).reduce((n, v) => n + v[1].split(' ').length, 0);
-    listen({ samples, phrases: result.phrases, surah: surahNumber, first, verseEnd: words.map(w => w.end) });
+    if (samples && result) listen({ samples, phrases: result.phrases, ...passage() });
   };
+  // En direct : le son part vers l'écoute dès le début de la prise, et s'arrête avec elle.
+  take.listener.current = direct ? () => open(passage()) : null;
+  const recording = take.state === 'recording';
+  useEffect(() => { if (recording) return close; }, [recording, close]);
   const latest = useRef(start);
   latest.current = start;
   useEffect(() => { if (take.result && auto) latest.current(); else reset(); }, [take.result, auto, reset]);
@@ -43,7 +49,7 @@ export function useReading({ take, surahNumber, verses, auto, onHeard }: {
       return end !== undefined && (!next || next.a > end) ? { ...s, b: Math.max(s.b, end) } : s;
     });
     return {
-      state, start: () => latest.current(), words, known, unrecognised: !!reading && !known, checks, said,
+      state, live, start: () => latest.current(), words, known, unrecognised: !!reading && !known, checks, said,
       faults: checks.filter(isFault).sort(inTime), doubts: checks.filter(isDoubt).sort(inTime),
       heardWords: new Set(known ? reading.heardWords : []),
       ruleOf: (c: Check) => ruleFor(c.kind, words[c.word]?.word, words[c.word + 1]?.word),
@@ -53,6 +59,6 @@ export function useReading({ take, surahNumber, verses, auto, onHeard }: {
         return near === undefined ? all[all.length - 1] : all.sort((x, y) => Math.abs((x.a + x.b) / 2 - near) - Math.abs((y.a + y.b) / 2 - near))[0];
       },
     };
-  }, [state, words, known, reading, phrases]);
+  }, [state, live, words, known, reading, phrases]);
 }
 export type Ear = ReturnType<typeof useReading>;

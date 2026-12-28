@@ -3,7 +3,7 @@ import type { Heard } from './align';
 import { logMel } from './mel';
 
 export const RATE = 16000;
-const LEAD = 0.4;               // le modèle a appris sur des sons entourés de silence
+export const LEAD = 0.4;               // le modèle a appris sur des sons entourés de silence
 const JOINED = 20, LONGEST = 26; // secondes ; le modèle s'arrête à 30
 /** Symboles du modèle, dans l'ordre de son config.json. 0 est le blanc. */
 export const SYMBOLS = 'ءبتثجحخدذرزسشصضطظعغفقكلمنهويا' + 'ۦۥَُِ۪ـٲڇں۾ؙۜ';
@@ -33,27 +33,43 @@ export function chunks(x: Float32Array, phrases: { a: number; b: number }[]): [n
   return out;
 }
 
+/** Ce que le modèle entend dans un morceau entouré de LEAD secondes de silence. a : début du morceau, seconds : durée avec les silences. */
+export async function decode(mel: { data: Float32Array; frames: number }, a: number, seconds: number, run: Run): Promise<Heard> {
+  const res: Heard = { text: '', probs: [], times: [], heavy: [], light: [] };
+  const { data, steps, size, weight } = await run(mel.data, mel.frames), step = seconds / steps;
+  const spikes: number[] = [];
+  for (let t = 0, prev = 0; t < steps; t++) {
+    let best = 0; for (let i = 1; i < size; i++) if (data[t * size + i] > data[t * size + best]) best = i;
+    if (best && best !== prev) {
+      res.text += SYMBOLS[best - 1]; res.probs.push(Math.exp(data[t * size + best])); res.times.push(a + (t + 0.5) * step - LEAD); spikes.push(t);
+    }
+    prev = best;
+  }
+  // Pour chaque son, la plus forte probabilité « lourd » et « léger » entre ses deux voisins.
+  spikes.forEach((t, i) => {
+    const lo = i ? Math.floor((spikes[i - 1] + t) / 2) + 1 : 0, hi = i + 1 < spikes.length ? Math.floor((t + spikes[i + 1]) / 2) + 1 : steps;
+    let heavy = -Infinity, light = -Infinity;
+    for (let k = lo; k < hi; k++) { heavy = Math.max(heavy, weight[k * 4 + 1], weight[k * 4 + 3]); light = Math.max(light, weight[k * 4 + 2]); }
+    res.heavy.push(Math.exp(heavy)); res.light.push(Math.exp(light));
+  });
+  return res;
+}
+
+export const join = (x: Heard, y: Heard): Heard => ({
+  text: x.text + y.text, probs: [...x.probs, ...y.probs], times: [...x.times, ...y.times], heavy: [...x.heavy, ...y.heavy], light: [...x.light, ...y.light],
+});
+export const part = (h: Heard, from: number, to?: number): Heard => ({
+  text: h.text.slice(from, to), probs: h.probs.slice(from, to), times: h.times.slice(from, to), heavy: h.heavy.slice(from, to), light: h.light.slice(from, to),
+});
+export const SILENCE: Heard = { text: '', probs: [], times: [], heavy: [], light: [] };
+
 export async function hear(x: Float32Array, phrases: { a: number; b: number }[], run: Run, onProgress?: (p: number) => void): Promise<Heard> {
-  const res: Heard = { text: '', probs: [], times: [], heavy: [], light: [] }, parts = chunks(x, phrases);
+  const parts = chunks(x, phrases);
+  let res = SILENCE;
   for (let k = 0; k < parts.length; k++) {
     const [a, b] = parts[k], lead = Math.floor(LEAD * RATE), piece = x.subarray(Math.floor(a * RATE), Math.floor(b * RATE));
     const padded = new Float32Array(piece.length + 2 * lead); padded.set(piece, lead);
-    const mel = logMel(padded), { data, steps, size, weight } = await run(mel.data, mel.frames), step = padded.length / RATE / steps;
-    const spikes: number[] = [];
-    for (let t = 0, prev = 0; t < steps; t++) {
-      let best = 0; for (let i = 1; i < size; i++) if (data[t * size + i] > data[t * size + best]) best = i;
-      if (best && best !== prev) {
-        res.text += SYMBOLS[best - 1]; res.probs.push(Math.exp(data[t * size + best])); res.times.push(a + (t + 0.5) * step - LEAD); spikes.push(t);
-      }
-      prev = best;
-    }
-    // Pour chaque son, la plus forte probabilité « lourd » et « léger » entre ses deux voisins.
-    spikes.forEach((t, i) => {
-      const lo = i ? Math.floor((spikes[i - 1] + t) / 2) + 1 : 0, hi = i + 1 < spikes.length ? Math.floor((t + spikes[i + 1]) / 2) + 1 : steps;
-      let heavy = -Infinity, light = -Infinity;
-      for (let k = lo; k < hi; k++) { heavy = Math.max(heavy, weight[k * 4 + 1], weight[k * 4 + 3]); light = Math.max(light, weight[k * 4 + 2]); }
-      res.heavy.push(Math.exp(heavy)); res.light.push(Math.exp(light));
-    });
+    res = join(res, await decode(logMel(padded), a, padded.length / RATE, run));
     onProgress?.((k + 1) / parts.length);
   }
   return res;
