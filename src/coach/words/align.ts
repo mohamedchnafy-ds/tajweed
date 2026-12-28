@@ -13,7 +13,9 @@ export type WordForms = (Form | null)[];
 export interface Heard { text: string; probs: number[]; times: number[]; heavy: number[]; light: number[] }
 /** ok : null quand le modèle n'est pas assez sûr pour se prononcer. */
 export interface Check { word: number; kind: Kind; ok: boolean | null; fault?: 'absent' | 'short' | 'clear'; letter: string; t: number; ratio?: number; prob?: number; got?: string }
-export interface Reading { checks: Check[]; heardWords: number[]; coverage: number }
+/** Un mot tel qu'il a été dit : une lecture, avec son début et sa fin approchés, en secondes. */
+export interface Said { word: number; a: number; b: number }
+export interface Reading { checks: Check[]; heardWords: number[]; said: Said[]; coverage: number }
 
 const MIN_PROB = 0.3;
 /** Un madd allongé dure au moins deux madds naturels du même récitateur ; en dessous de ce rapport, il est trop court. */
@@ -94,18 +96,18 @@ function path(words: WordForms[], verseEnd: boolean[], h: string) {
 }
 
 export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Reading {
-  const h = heard.text, none: Reading = { checks: [], heardWords: [], coverage: 0 };
+  const h = heard.text, none: Reading = { checks: [], heardWords: [], said: [], coverage: 0 };
   if (!h || !words.length) return none;
   const { steps, sym, owner } = path(words, verseEnd, h);
 
   // Texte attendu tel qu'il a été récité, et position entendue de chaque son attendu.
   let ref = '';
   const b: number[] = [0], units: { kind: Kind; s: number; e: number; word: number; visit: number }[] = [];
-  const visits: { word: number; form: number; core: number; hit: number }[] = [];
+  const visits: { word: number; form: number; core: number; hit: number; a: number; b: number }[] = [];
   let open = -1;
   const visit = (n: number) => {
     const w = n >> 2, f = words[w][n & 3]!; open = visits.length;
-    visits.push({ word: w, form: n & 3, core: 0, hit: 0 });
+    visits.push({ word: w, form: n & 3, core: 0, hit: 0, a: NaN, b: NaN });
     for (const [kind, s, e, o] of f[1]) units.push({ kind, s: ref.length + s, e: ref.length + e, word: w + o, visit: open });
   };
   for (const { s, j, how } of steps) {
@@ -113,6 +115,7 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
     if (open < 0) visit(owner[s]);
     if (how === -1) { b[ref.length] = j; continue; }
     const c = sym[s];
+    if (how === -2 && h[j - 1] === c) { const v = visits[open], t = heard.times[j - 1]; if (Number.isNaN(v.a)) v.a = t; v.b = t; }
     if (!NOT_CORE.has(c)) { visits[open].core++; if (how === -2 && h[j - 1] === c) visits[open].hit++; }
     ref += c; b[ref.length] = j;
   }
@@ -194,11 +197,18 @@ export function read(words: WordForms[], verseEnd: boolean[], heard: Heard): Rea
     if (vowels || letters) swaps.push({ word: visits[v].word, kind: vowels ? 'v' : 'c', ok: false, letter: want, got, t: heard.times[j - 1], prob: Math.min(p, heard.probs[j - 2] ?? 1, heard.probs[j] ?? 1) });
   }
   const core = words.reduce((n, w) => n + [...w[3]![0]].filter(c => !NOT_CORE.has(c)).length, 0);
+  // Un mot dure jusqu'au suivant ; le dernier avant un arrêt s'arrête à son dernier son, l'écran l'étend jusqu'au silence.
+  const said = visits.flatMap((v, i): Said[] => {
+    if (!clear[i] || Number.isNaN(v.a)) return [];
+    const next = visits[i + 1];
+    return [{ word: v.word, a: v.a, b: !lastOfBreath(i) && next && next.a > v.b ? next.a : v.b }];
+  });
   const best = new Map<number, number>();
   visits.forEach(v => best.set(v.word, Math.max(best.get(v.word) ?? 0, v.hit)));
   return {
     checks: [...last.values(), ...swaps].sort((x, y) => x.word - y.word || x.t - y.t),
     heardWords: [...new Set(visits.filter((_, i) => clear[i]).map(v => v.word))],
+    said,
     coverage: [...best.values()].reduce((a, x) => a + x, 0) / Math.max(1, core),
   };
 }

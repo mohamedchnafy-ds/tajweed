@@ -31,11 +31,13 @@ export const isUnmeasured = (c: Check) => 'stz'.includes(c.kind) && Number.isNaN
 const VOWEL: Record<string, string> = { '\u064e': 'une fatha (a)', '\u064f': 'une damma (ou)', '\u0650': 'une kasra (i)' };
 const TARGET: Partial<Record<Kind, string>> = { s: '4 ou 5 temps', t: '4 ou 5 temps', z: '6 temps' };
 
+/** Temps approchés d'un madd jugé trop court : jamais un nombre qui serait déjà dans la cible. */
+export const shortBeats = (c: Pick<Check, 'kind' | 'ratio'>) => Math.min(c.kind === 'z' ? 5 : 3, Math.max(1, Math.round((c.ratio ?? 1) * 2)));
+
 /** Ce que le coach a entendu, puis ce qu'il faut faire. */
 export function remark(c: Pick<Check, 'kind' | 'fault' | 'letter' | 'ratio' | 'got'>): { heard: string; fix: string } {
   if (TARGET[c.kind]) {
-    const beats = Math.max(1, Math.round((c.ratio ?? 1) * 2));
-    return { heard: `Vous avez tenu environ ${beats} temps, au lieu de ${TARGET[c.kind]}.`, fix: 'Gardez la voyelle ouverte et comptez les temps avant de passer au son suivant.' };
+    return { heard: `Vous avez tenu environ ${shortBeats(c)} temps, au lieu de ${TARGET[c.kind]}.`, fix: 'Gardez la voyelle ouverte et comptez les temps avant de passer au son suivant.' };
   }
   switch (c.kind) {
     case 'n': return { heard: 'Cette voyelle longue est bien plus brève que les autres de votre récitation.', fix: 'Donnez-lui ses deux temps, comme aux autres.' };
